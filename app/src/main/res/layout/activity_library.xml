@@ -47,6 +47,7 @@
             android:id="@+id/librarySubtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:paddingStart="0dp"
             android:paddingEnd="16dp"
             android:text="@string/library_tagline"
             android:textColor="?android:attr/textColorSecondary"

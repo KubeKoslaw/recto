@@ -8,7 +8,6 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -102,6 +101,20 @@ public final class LibraryActivity extends Activity {
             @Override public void menu(int index, Rect screen) {
                 menuBounds = screen;
                 bookMenu(shown.get(index));
+            }
+
+            @Override public void cover(int index, String id) {
+                if (index < 0 || index >= shown.size()) return;
+                Library.Book b = shown.get(index);
+                if (!id.equals(b.id)) return;
+                Bitmap cached = Covers.cached(id);
+                if (cached != null) {
+                    board.setCover(id, cached);
+                    return;
+                }
+                Covers.load(LibraryActivity.this, b, (loadedId, loaded) -> runOnUiThread(() -> {
+                    if (!isDestroyed()) board.setCover(loadedId, loaded);
+                }));
             }
         });
         findViewById(R.id.open).setOnClickListener(this::addMenu);
@@ -238,7 +251,7 @@ public final class LibraryActivity extends Activity {
     private void updateContinue() {
         continueBook = null;
         for (Library.Book b : all) {
-            if (b.opened > 0 && b.uri != null && b.progress < .995f) {
+            if (b.opened > 0 && b.uri != null && b.progress < Shelf.FINISHED) {
                 continueBook = b;
                 break;
             }
@@ -297,11 +310,7 @@ public final class LibraryActivity extends Activity {
             String author = b.author == null || b.author.isEmpty() ? b.format : b.author;
             ShelfBoard.Slot slot = new ShelfBoard.Slot(b.id, b.title, author == null ? "" : author, true,
                     b.opened > 0 ? b.progress : 0f, Shelf.spineColor(b.id));
-            Bitmap bmp = Covers.cached(b.id);
-            slot.cover = bmp;
-            if (bmp == null) Covers.load(this, b, (id, loaded) -> runOnUiThread(() -> {
-                if (!isDestroyed()) board.setCover(id, loaded);
-            }));
+            slot.cover = Covers.cached(b.id);
             slots.add(slot);
         }
         board.setNight(isNight());

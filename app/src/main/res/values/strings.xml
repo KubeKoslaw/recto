@@ -6,7 +6,6 @@
     <string name="open_file">Open file</string>
     <string name="add_folder">Add folder</string>
     <string name="add_books">Add books</string>
-    <string name="filter">Filter</string>
     <string name="filter_hint">Title or author</string>
     <string name="library_tagline">Your library, at your pace.</string>
     <string name="library_heading">Your shelf</string>
@@ -32,8 +31,6 @@
     <string name="shelf_empty">Nothing matches this filter.</string>
     <string name="bookshelf">Bookshelf</string>
     <string name="empty">Open a single file or add a whole folder. Your reading position stays on this device.\n\nPDF · EPUB · MOBI · AZW3 · FB2 · CBZ · CBR · CBT · DOCX · ODT · TXT · Markdown · HTML · images</string>
-    <string name="just_now">just now</string>
-    <string name="status_new">New</string>
     <string name="no_picker">No file picker available on this device</string>
     <string name="open">Open</string>
     <string name="remove">Remove from library</string>

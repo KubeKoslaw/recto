@@ -14,7 +14,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.RectF;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -271,7 +270,6 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         }
     }
 
-    @SuppressLint("SourceLockedOrientationActivity") // user-chosen rotation lock
     private void applyBrightness() {
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.screenBrightness = Light.window(prefs.brightness());
@@ -283,6 +281,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         return Light.system(v) ? getString(R.string.brightness_system) : Light.percent(v) + "%";
     }
 
+    @SuppressLint("SourceLockedOrientationActivity") // user-chosen rotation lock
     private void applyOrientation() {
         switch (prefs.orientation()) {
             case 1: setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT); break;

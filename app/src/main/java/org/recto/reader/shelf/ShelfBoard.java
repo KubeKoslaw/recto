@@ -30,6 +30,7 @@ public final class ShelfBoard extends View {
         public final float progress;
         public final int color;
         public Bitmap cover;
+        boolean coverRequested;
         final Rect box = new Rect(), coverBox = new Rect();
 
         public Slot(String id, String title, String author, boolean face, float progress, int color) {
@@ -49,6 +50,7 @@ public final class ShelfBoard extends View {
     public interface Pick {
         void open(int index, Rect screen);
         void menu(int index, Rect screen);
+        void cover(int index, String id);
     }
 
     private final BookDraw books = new BookDraw();
@@ -176,6 +178,23 @@ public final class ShelfBoard extends View {
             if (!night) drawPlank(c, padX, slots.get(start).coverBox.bottom, getWidth() - padX);
             for (int i = start; i < end; i++) drawSlot(c, i);
             start = end;
+        }
+        requestVisibleCovers();
+    }
+
+    private void requestVisibleCovers() {
+        if (pick == null || slots.isEmpty()) return;
+        Rect visible = new Rect();
+        if (!getGlobalVisibleRect(visible)) return;
+        int[] location = new int[2];
+        getLocationOnScreen(location);
+        visible.offset(-location[0], -location[1]);
+        visible.inset(0, -gapY); // prepare the next row just before it enters the screen
+        for (int i = 0; i < slots.size(); i++) {
+            Slot s = slots.get(i);
+            if (s.coverRequested || s.cover != null || !Rect.intersects(visible, s.coverBox)) continue;
+            s.coverRequested = true;
+            pick.cover(i, s.id);
         }
     }
 

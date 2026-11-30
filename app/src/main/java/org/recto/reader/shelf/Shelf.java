@@ -2,8 +2,6 @@ package org.recto.reader.shelf;
 
 import org.recto.reader.util.Natural;
 
-import java.util.Locale;
-
 /** How the library list is narrowed and ordered. Pure, so the activity only applies the result. */
 public final class Shelf {
     public static final int SORT_RECENT = 0, SORT_TITLE = 1, SORT_AUTHOR = 2, SORT_PROGRESS = 3;

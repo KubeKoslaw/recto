@@ -10,9 +10,6 @@
     <color name="dark_text">#E8E5DC</color>
     <color name="dark_text2">#AAA89F</color>
     <color name="dark_accent">#C3A875</color>
-    <color name="bar">#F01D1F1B</color>
     <color name="panel">#FF1D1F1B</color>
     <color name="icon_bg">#176B57</color>
-    <color name="shelf_wall">#F7F4EE</color>
-    <color name="shelf_wall_dark">#121311</color>
 </resources>
