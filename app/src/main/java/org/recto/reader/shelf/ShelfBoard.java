@@ -172,10 +172,12 @@ public final class ShelfBoard extends View {
     }
 
     private void drawPlank(Canvas c, int left, int top, int right) {
-        paint.setColor(night ? 0xff3a322a : 0xffc6a67a);
-        c.drawRect(left, top - gap / 3f, right, top + plankH, paint);
-        paint.setColor(night ? 0xff241e18 : 0xff8d6842);
-        c.drawRect(left, top + plankH - gap / 3f, right, top + plankH, paint);
+        float d = getResources().getDisplayMetrics().density;
+        org.recto.reader.ui.Palette p = new org.recto.reader.ui.Palette(night);
+        paint.setColor(p.surfaceAlt);
+        c.drawRoundRect(left, top - gap / 3f, right, top + plankH, 3 * d, 3 * d, paint);
+        paint.setColor(p.outline);
+        c.drawRect(left + 2 * d, top + plankH - d, right - 2 * d, top + plankH, paint);
     }
 
     private void drawSlot(Canvas c, int i) {
