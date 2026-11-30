@@ -33,7 +33,10 @@ Android 7.0 and Android 16.
 * Remembers the position in every book, including across font size changes and rotation
   (the reading position is anchored to a character, so it never drifts). Bookmarks keep
   extra positions in the same book, with a name, and jump back to them.
-* Library sort (recent, title, author, progress) and a filter for new, reading and finished books.
+* Library sort (recent, title, author, progress), filters for new, reading, finished and favorite
+  books, custom collections, multi-select actions and a compact list view.
+* Edit titles and authors, choose or regenerate covers, inspect file locations and find possible
+  duplicates. Folder scans update moved file locations without losing reading positions.
 * Tap left/right edge or swipe to turn pages, tap the middle for the menu; volume keys and
   keyboard / D-pad / page keys turn pages too. Page turn animations can be switched off (e-ink).
 * Pinch or double-tap zoom with sharp re-rendering, long webtoon strips rendered in tiles.

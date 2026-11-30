@@ -9,9 +9,12 @@ import android.util.LruCache;
 
 import org.recto.reader.fixed.PageSource;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -126,6 +129,24 @@ final class Covers {
         o.inSampleSize = 1;
         while (o.outHeight / (o.inSampleSize * 2) >= HEIGHT) o.inSampleSize *= 2;
         return BitmapFactory.decodeByteArray(data, 0, data.length, o);
+    }
+
+    /** Imports a user-selected image without keeping a URI permission or reading unbounded data. */
+    static boolean importImage(Context c, String id, InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] chunk = new byte[16 << 10];
+        int total = 0, n;
+        while ((n = in.read(chunk)) != -1) {
+            total += n;
+            if (total > 24 << 20) return false;
+            out.write(chunk, 0, n);
+        }
+        Bitmap b = decode(out.toByteArray());
+        if (b == null) return false;
+        save(c, id, b);
+        b.recycle();
+        none(c, id).delete();
+        return file(c, id).isFile();
     }
 
     /**

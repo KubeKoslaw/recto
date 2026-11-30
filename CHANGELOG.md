@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Added favorites, custom collections, multi-select actions and a compact library list.
+- Added manual title and author editing without overwriting changes when a book is reopened.
+- Added custom cover images, cover regeneration and detailed file locations.
+- Added conservative duplicate detection and notifications for updated file locations.
+
 ## 1.5.0 — 2026-11-30
 
 - Introduced Paper and Atelier themes with shared interface typography.

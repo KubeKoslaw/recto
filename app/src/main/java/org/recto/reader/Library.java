@@ -34,7 +34,7 @@ final class Library {
         JSONArray marks;
         /** Optional user organisation; absent in libraries written by older versions. */
         JSONArray collections;
-        boolean favorite;
+        boolean favorite, metadataEdited;
 
         JSONObject json() throws Exception {
             JSONObject o = new JSONObject();
@@ -43,6 +43,7 @@ final class Library {
                     .put("pages", pages).put("mode", mode).put("dir", dir).put("fit", fit).put("invert", invert).put("folder", folder);
             if (comic) o.put("comic", true);
             if (favorite) o.put("favorite", true);
+            if (metadataEdited) o.put("metadataEdited", true);
             if (collections != null && collections.length() > 0) o.put("collections", collections);
             if (marks != null && marks.length() > 0) o.put("marks", marks);
             return o;
@@ -71,6 +72,7 @@ final class Library {
             b.size = size; b.added = added; b.opened = opened; b.progress = progress; b.pages = pages;
             b.mode = mode; b.dir = dir; b.fit = fit; b.invert = invert; b.folder = folder; b.comic = comic;
             b.favorite = favorite;
+            b.metadataEdited = metadataEdited;
             if (collections != null) {
                 try { b.collections = new JSONArray(collections.toString()); }
                 catch (Exception e) { b.collections = collections; }
@@ -105,6 +107,7 @@ final class Library {
             b.folder = o.optBoolean("folder");
             b.comic = o.optBoolean("comic");
             b.favorite = o.optBoolean("favorite");
+            b.metadataEdited = o.optBoolean("metadataEdited");
             b.collections = o.optJSONArray("collections");
             b.marks = o.optJSONArray("marks");
             return b;

@@ -508,8 +508,10 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             entry.added = now;
         }
         entry.uri = uri.toString();
-        entry.title = d.title;
-        entry.author = d.author;
+        if (!entry.metadataEdited) {
+            entry.title = d.title;
+            entry.author = d.author;
+        }
         entry.format = d.format;
         entry.comic = d.comic;
         entry.size = d.size;
@@ -518,7 +520,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         try {
             getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (Exception ignored) {}
-        title.setText(d.title);
+        title.setText(entry.title);
         if (d.pages != null) showFixed(d);
         else showFlow(d);
         boolean rtl = flowView != null ? d.book.rtl : fixedRtl();

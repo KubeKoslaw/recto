@@ -32,6 +32,21 @@
     <string name="cancel_selection">Anuluj zaznaczenie</string>
     <string name="compact_view">Widok kompaktowy</string>
     <string name="no_selection">Zaznacz przynajmniej jedną książkę</string>
+    <string name="edit_metadata">Edytuj dane książki</string>
+    <string name="cover_options">Okładka</string>
+    <string name="choose_cover">Wybierz obraz</string>
+    <string name="regenerate_cover">Wygeneruj ponownie z książki</string>
+    <string name="cover_updated">Zaktualizowano okładkę</string>
+    <string name="cover_update_failed">Tego obrazu nie można użyć jako okładki</string>
+    <string name="metadata_saved">Zaktualizowano dane książki</string>
+    <string name="duplicates">Możliwe duplikaty</string>
+    <string name="no_duplicates">Nie znaleziono możliwych duplikatów.</string>
+    <plurals name="moved_count">
+        <item quantity="one">Zaktualizowano lokalizację %d książki</item>
+        <item quantity="few">Zaktualizowano lokalizacje %d książek</item>
+        <item quantity="many">Zaktualizowano lokalizacje %d książek</item>
+        <item quantity="other">Zaktualizowano lokalizacje %d książek</item>
+    </plurals>
     <plurals name="selected_count">
         <item quantity="one">%d zaznaczona</item>
         <item quantity="few">%d zaznaczone</item>
