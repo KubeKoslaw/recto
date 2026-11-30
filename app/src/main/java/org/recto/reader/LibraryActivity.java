@@ -257,14 +257,22 @@ public final class LibraryActivity extends Activity {
         continuePercent.setText(percent + "%");
         continueProgress.setProgress(percent * 10);
         continueProgress.setContentDescription(getString(R.string.reading_progress, percent));
-        continueCover.setImageBitmap(null);
-        if (Shelf.face(continueBook.format, continueBook.comic)) {
-            Bitmap cover = Covers.cached(continueBook.id);
-            if (cover != null) continueCover.setImageBitmap(cover);
-            else Covers.load(this, continueBook, (id, loaded) -> runOnUiThread(() -> {
-                if (!isDestroyed() && id.equals(continueId) && loaded != null) continueCover.setImageBitmap(loaded);
-            }));
-        }
+        continueCover.setScaleType(ImageView.ScaleType.CENTER);
+        continueCover.setPadding(dp(14), dp(20), dp(14), dp(20));
+        continueCover.setColorFilter(palette.accent);
+        continueCover.setImageResource(R.drawable.ic_book);
+        Bitmap cover = Covers.cached(continueBook.id);
+        if (cover != null) showContinueCover(cover);
+        else Covers.load(this, continueBook, (id, loaded) -> runOnUiThread(() -> {
+            if (!isDestroyed() && id.equals(continueId) && loaded != null) showContinueCover(loaded);
+        }));
+    }
+
+    private void showContinueCover(Bitmap cover) {
+        continueCover.setPadding(0, 0, 0, 0);
+        continueCover.clearColorFilter();
+        continueCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        continueCover.setImageBitmap(cover);
     }
 
     private void openContinue() {
@@ -286,15 +294,14 @@ public final class LibraryActivity extends Activity {
                 b.title, b.author, b.opened, b.progress));
         List<ShelfBoard.Slot> slots = new ArrayList<>();
         for (Library.Book b : shown) {
-            boolean face = Shelf.face(b.format, b.comic);
-            ShelfBoard.Slot slot = new ShelfBoard.Slot(b.id, b.title, face, b.opened > 0 ? b.progress : 0f, Shelf.spineColor(b.id));
-            if (face) {
-                Bitmap bmp = Covers.cached(b.id);
-                slot.cover = bmp;
-                if (bmp == null) Covers.load(this, b, (id, loaded) -> runOnUiThread(() -> {
-                    if (!isDestroyed()) board.setCover(id, loaded);
-                }));
-            }
+            String author = b.author == null || b.author.isEmpty() ? b.format : b.author;
+            ShelfBoard.Slot slot = new ShelfBoard.Slot(b.id, b.title, author == null ? "" : author, true,
+                    b.opened > 0 ? b.progress : 0f, Shelf.spineColor(b.id));
+            Bitmap bmp = Covers.cached(b.id);
+            slot.cover = bmp;
+            if (bmp == null) Covers.load(this, b, (id, loaded) -> runOnUiThread(() -> {
+                if (!isDestroyed()) board.setCover(id, loaded);
+            }));
             slots.add(slot);
         }
         board.setNight(isNight());

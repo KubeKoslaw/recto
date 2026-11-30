@@ -15,22 +15,9 @@ public final class Shelf {
 
     private Shelf() {}
 
-    /**
-     * Comics and pictures stand cover-forward. Novels and documents are spines, unless the file
-     * has already been opened and recognised as a comic (fixed-layout EPUB, comic PDF).
-     */
+    /** Every book stands cover-forward; generated artwork covers documents without a thumbnail. */
     public static boolean face(String format, boolean comic) {
-        if (comic) return true;
-        if (format == null) return false;
-        switch (format.toUpperCase(Locale.ROOT)) {
-            case "CBZ": case "CBR": case "CBT":
-            case "ZIP": case "RAR": case "TAR":
-            case "IMG": case "JPG": case "JPEG": case "PNG": case "WEBP": case "GIF": case "BMP":
-            case "HEIF": case "HEIC": case "AVIF":
-                return true;
-            default:
-                return false;
-        }
+        return true;
     }
 
     /** Stable spine color for a book id. */
