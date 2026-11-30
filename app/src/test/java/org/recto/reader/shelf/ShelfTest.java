@@ -20,6 +20,12 @@ public class ShelfTest {
         assertTrue(Shelf.visible(99, 0, 0));
     }
 
+    @Test public void filtersFavoritesWithoutChangingReadingState() {
+        assertTrue(Shelf.visible(Shelf.FILTER_FAVORITES, 5, .4f, true));
+        assertFalse(Shelf.visible(Shelf.FILTER_FAVORITES, 5, .4f, false));
+        assertTrue(Shelf.visible(Shelf.FILTER_READING, 5, .4f, true));
+    }
+
     @Test public void recentMatchesTheOldLibraryOrder() {
         assertTrue(Shelf.compare(Shelf.SORT_RECENT, "B", null, 20, 0, "A", null, 10, 0) < 0);
         assertTrue(Shelf.compare(Shelf.SORT_RECENT, "B", null, 10, 0, "A", null, 10, 0) > 0);

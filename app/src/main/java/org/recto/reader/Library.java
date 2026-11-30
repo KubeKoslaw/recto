@@ -32,6 +32,9 @@ final class Library {
         boolean comic;
         /** Bookmarks, newest first. Null when the book has none. */
         JSONArray marks;
+        /** Optional user organisation; absent in libraries written by older versions. */
+        JSONArray collections;
+        boolean favorite;
 
         JSONObject json() throws Exception {
             JSONObject o = new JSONObject();
@@ -39,8 +42,27 @@ final class Library {
                     .put("size", size).put("added", added).put("opened", opened).put("progress", (double) progress)
                     .put("pages", pages).put("mode", mode).put("dir", dir).put("fit", fit).put("invert", invert).put("folder", folder);
             if (comic) o.put("comic", true);
+            if (favorite) o.put("favorite", true);
+            if (collections != null && collections.length() > 0) o.put("collections", collections);
             if (marks != null && marks.length() > 0) o.put("marks", marks);
             return o;
+        }
+
+        boolean inCollection(String name) {
+            if (collections == null || name == null) return false;
+            for (int i = 0; i < collections.length(); i++) if (name.equals(collections.optString(i))) return true;
+            return false;
+        }
+
+        void setCollection(String name, boolean include) {
+            java.util.Set<String> names = new java.util.LinkedHashSet<>();
+            if (collections != null) for (int i = 0; i < collections.length(); i++) {
+                String value = collections.optString(i);
+                if (!value.isEmpty()) names.add(value);
+            }
+            if (include) names.add(name); else names.remove(name);
+            collections = new JSONArray();
+            for (String value : names) collections.put(value);
         }
 
         Book copy() {
@@ -48,6 +70,11 @@ final class Library {
             b.id = id; b.uri = uri; b.title = title; b.author = author; b.format = format; b.pos = pos;
             b.size = size; b.added = added; b.opened = opened; b.progress = progress; b.pages = pages;
             b.mode = mode; b.dir = dir; b.fit = fit; b.invert = invert; b.folder = folder; b.comic = comic;
+            b.favorite = favorite;
+            if (collections != null) {
+                try { b.collections = new JSONArray(collections.toString()); }
+                catch (Exception e) { b.collections = collections; }
+            }
             if (marks != null) {
                 try {
                     b.marks = new JSONArray(marks.toString());
@@ -77,6 +104,8 @@ final class Library {
             b.invert = o.optInt("invert", -1);
             b.folder = o.optBoolean("folder");
             b.comic = o.optBoolean("comic");
+            b.favorite = o.optBoolean("favorite");
+            b.collections = o.optJSONArray("collections");
             b.marks = o.optJSONArray("marks");
             return b;
         }

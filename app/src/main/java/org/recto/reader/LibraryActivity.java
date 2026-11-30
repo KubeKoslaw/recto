@@ -22,6 +22,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -69,6 +70,8 @@ public final class LibraryActivity extends Activity {
     private EditText query;
     private List<Library.Book> all = new ArrayList<>();
     private final List<Library.Book> shown = new ArrayList<>();
+    private final Set<String> selected = new HashSet<>();
+    private boolean selectionMode;
     private Rect menuBounds;
     private int themeApplied;
 
@@ -116,8 +119,15 @@ public final class LibraryActivity extends Activity {
                     if (!isDestroyed()) board.setCover(loadedId, loaded);
                 }));
             }
+
+            @Override public void select(int index) {
+                if (index < 0 || index >= shown.size()) return;
+                toggleSelection(shown.get(index).id);
+            }
         });
-        findViewById(R.id.open).setOnClickListener(this::addMenu);
+        findViewById(R.id.open).setOnClickListener(v -> {
+            if (selectionMode) exitSelection(); else addMenu(v);
+        });
         findViewById(R.id.emptyAction).setOnClickListener(this::addMenu);
         findViewById(R.id.menu).setOnClickListener(this::menu);
         findViewById(R.id.filter).setOnClickListener(v -> toggleFilter());
@@ -295,10 +305,12 @@ public final class LibraryActivity extends Activity {
 
     private void filter() {
         String q = query.getVisibility() == View.VISIBLE ? query.getText().toString().trim().toLowerCase(Locale.getDefault()) : "";
+        String collection = prefs.s("shelfCollection", "");
         int mode = Shelf.filter(prefs.shelfFilter());
         shown.clear();
         for (Library.Book b : all) {
-            if (!Shelf.visible(mode, b.opened, b.progress)) continue;
+            if (!Shelf.visible(mode, b.opened, b.progress, b.favorite)) continue;
+            if (!collection.isEmpty() && !b.inCollection(collection)) continue;
             if (q.isEmpty() || (b.title != null && b.title.toLowerCase(Locale.getDefault()).contains(q))
                     || (b.author != null && b.author.toLowerCase(Locale.getDefault()).contains(q))) shown.add(b);
         }
@@ -315,6 +327,7 @@ public final class LibraryActivity extends Activity {
         }
         board.setNight(isNight());
         board.setMotion(prefs.animations());
+        board.setCompact(prefs.b("compactLibrary", false));
         board.setSlots(slots);
         board.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
         int count = shown.size();
@@ -325,14 +338,16 @@ public final class LibraryActivity extends Activity {
         empty.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
         emptyTitle.setVisibility(noBooks ? View.VISIBLE : View.GONE);
         findViewById(R.id.emptyAction).setVisibility(noBooks ? View.VISIBLE : View.GONE);
+        updateSelectionHeader();
     }
 
     private void buildShelf() {
         LinearLayout row = findViewById(R.id.shelfRow);
         row.removeAllViews();
         int filter = Shelf.filter(prefs.shelfFilter());
-        int[] filterLabels = {R.string.shelf_all, R.string.shelf_new, R.string.shelf_reading, R.string.shelf_finished};
+        int[] filterLabels = {R.string.shelf_all, R.string.shelf_new, R.string.shelf_reading, R.string.shelf_finished, R.string.favorites};
         for (int i = 0; i < filterLabels.length; i++) shelfChip(row, filterLabels[i], i == filter, "shelfFilter", i);
+        for (String name : collections()) collectionChip(row, name);
     }
 
     private void shelfChip(LinearLayout row, int label, boolean on, String key, int value) {
@@ -344,10 +359,44 @@ public final class LibraryActivity extends Activity {
         row.addView(t, lp);
         chip(t, on);
         t.setOnClickListener(v -> {
+            exitSelection();
             prefs.put(key, value);
             buildShelf();
             filter();
         });
+    }
+
+    private void collectionChip(LinearLayout row, String name) {
+        TextView t = new TextView(this);
+        t.setText(name);
+        t.setTextSize(13);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(dp(8));
+        row.addView(t, lp);
+        chip(t, name.equals(prefs.s("shelfCollection", "")));
+        t.setOnClickListener(v -> {
+            exitSelection();
+            String active = prefs.s("shelfCollection", "");
+            prefs.put("shelfCollection", name.equals(active) ? "" : name);
+            buildShelf();
+            filter();
+        });
+    }
+
+    private void updateSelectionHeader() {
+        TextView heading = findViewById(R.id.libraryHeading);
+        TextView subtitle = findViewById(R.id.librarySubtitle);
+        if (selectionMode) {
+            int count = selected.size();
+            heading.setText(getResources().getQuantityString(R.plurals.selected_count, count, count));
+            subtitle.setText(R.string.selection_hint);
+            findViewById(R.id.open).setContentDescription(getString(R.string.cancel_selection));
+        } else {
+            heading.setText(R.string.library_heading);
+            subtitle.setText(R.string.library_tagline);
+            findViewById(R.id.open).setContentDescription(getString(R.string.add_books));
+        }
+        board.setSelection(selected, selectionMode);
     }
 
     private void toggleFilter() {
@@ -496,7 +545,23 @@ public final class LibraryActivity extends Activity {
         Chrome.muted(this, details, palette);
         box.addView(details);
 
-        dialog().setView(box)
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, dp(16), 0, dp(4));
+        TextView favorite = new TextView(this), organise = new TextView(this);
+        favorite.setText(b.favorite ? R.string.favorite_remove : R.string.favorite_add);
+        organise.setText(R.string.collections);
+        favorite.setTextSize(13);
+        organise.setTextSize(13);
+        Chrome.chip(this, favorite, palette, b.favorite);
+        Chrome.chip(this, organise, palette, false);
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        actionParams.setMarginEnd(dp(6));
+        actions.addView(favorite, actionParams);
+        actions.addView(organise, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        box.addView(actions);
+
+        AlertDialog bookDialog = dialog().setView(box)
                 .setPositiveButton(R.string.open, (d, w) -> openBook(b, null))
                 .setNeutralButton(R.string.remove, (d, w) -> {
                     library.remove(b.id);
@@ -506,6 +571,20 @@ public final class LibraryActivity extends Activity {
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
+        favorite.setOnClickListener(v -> {
+            b.favorite = !b.favorite;
+            library.put(b);
+            bookDialog.dismiss();
+            reload();
+        });
+        organise.setOnClickListener(v -> {
+            bookDialog.dismiss();
+            selected.clear();
+            selected.add(b.id);
+            selectionMode = true;
+            updateSelectionHeader();
+            chooseCollection();
+        });
     }
 
     private void releaseIfUnused(String uri) {
@@ -640,12 +719,19 @@ public final class LibraryActivity extends Activity {
     // ---- menu, settings, about ------------------------------------------------------------------
 
     private void menu(View anchor) {
+        if (selectionMode) {
+            selectionMenu(anchor);
+            return;
+        }
         PopupMenu m = new PopupMenu(this, anchor);
         int[] sorting = {R.string.sort_recent, R.string.sort_title, R.string.sort_author, R.string.sort_progress};
         for (int i = 0; i < sorting.length; i++) m.getMenu().add(0, 10 + i, i, sorting[i]);
-        m.getMenu().add(0, 1, 4, R.string.settings);
-        m.getMenu().add(0, 2, 5, R.string.folders);
-        m.getMenu().add(0, 3, 6, R.string.about);
+        m.getMenu().add(0, 4, 4, R.string.select_books);
+        m.getMenu().add(0, 5, 5, R.string.compact_view).setCheckable(true).setChecked(prefs.b("compactLibrary", false));
+        m.getMenu().add(0, 6, 6, R.string.collections);
+        m.getMenu().add(0, 1, 7, R.string.settings);
+        m.getMenu().add(0, 2, 8, R.string.folders);
+        m.getMenu().add(0, 3, 9, R.string.about);
         m.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
             if (id >= 10 && id <= 13) {
@@ -656,11 +742,224 @@ public final class LibraryActivity extends Activity {
             switch (id) {
                 case 1: settings(); break;
                 case 2: manageFolders(); break;
-                default: about();
+                case 3: about(); break;
+                case 4: startSelection(); break;
+                case 5:
+                    prefs.put("compactLibrary", !prefs.b("compactLibrary", false));
+                    filter();
+                    break;
+                case 6: manageCollections(); break;
+                default: break;
             }
             return true;
         });
         m.show();
+    }
+
+    private void startSelection() {
+        if (shown.isEmpty()) return;
+        selectionMode = true;
+        selected.clear();
+        updateSelectionHeader();
+    }
+
+    private void toggleSelection(String id) {
+        if (!selectionMode) return;
+        if (!selected.add(id)) selected.remove(id);
+        updateSelectionHeader();
+    }
+
+    private void exitSelection() {
+        if (!selectionMode) return;
+        selectionMode = false;
+        selected.clear();
+        updateSelectionHeader();
+    }
+
+    private boolean hasSelection() {
+        if (!selected.isEmpty()) return true;
+        Toast.makeText(this, R.string.no_selection, Toast.LENGTH_SHORT).show();
+        return false;
+    }
+
+    private void selectionMenu(View anchor) {
+        PopupMenu m = new PopupMenu(this, anchor);
+        m.getMenu().add(0, 1, 0, R.string.add_to_collection);
+        m.getMenu().add(0, 2, 1, R.string.favorite_add);
+        m.getMenu().add(0, 3, 2, R.string.remove_selected);
+        m.getMenu().add(0, 4, 3, R.string.cancel_selection);
+        m.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1: if (hasSelection()) chooseCollection(); break;
+                case 2: if (hasSelection()) favoriteSelected(); break;
+                case 3: if (hasSelection()) removeSelected(); break;
+                default: exitSelection();
+            }
+            return true;
+        });
+        m.show();
+    }
+
+    private void favoriteSelected() {
+        for (Library.Book b : library.all()) if (selected.contains(b.id)) {
+            b.favorite = true;
+            library.put(b);
+        }
+        exitSelection();
+        reload();
+    }
+
+    private void removeSelected() {
+        dialog().setTitle(R.string.remove_selected).setMessage(R.string.remove_selected_q)
+                .setPositiveButton(R.string.remove, (d, w) -> {
+                    for (Library.Book b : new ArrayList<>(all)) if (selected.contains(b.id)) {
+                        library.remove(b.id);
+                        Covers.forget(this, b.id);
+                        releaseIfUnused(b.uri);
+                    }
+                    exitSelection();
+                    reload();
+                }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    interface NamePick { void pick(String name); }
+
+    private List<String> collections() {
+        Set<String> unique = new LinkedHashSet<>();
+        for (String name : prefs.s("collections", "").split("\n")) {
+            name = name.trim();
+            if (!name.isEmpty()) unique.add(name);
+        }
+        List<String> names = new ArrayList<>(unique);
+        java.util.Collections.sort(names, String::compareToIgnoreCase);
+        return names;
+    }
+
+    private String findCollection(String name) {
+        for (String existing : collections()) if (existing.equalsIgnoreCase(name)) return existing;
+        return null;
+    }
+
+    private void storeCollections(List<String> names) { prefs.put("collections", join(names)); }
+
+    private void collectionDialog(int title, String initial, NamePick done) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(R.string.collection_name);
+        input.setText(initial);
+        input.setSelection(input.getText().length());
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(input);
+        dialog().setTitle(title).setView(box).setPositiveButton(android.R.string.ok, (d, w) -> {
+            String name = input.getText().toString().trim();
+            if (name.isEmpty()) {
+                Toast.makeText(this, R.string.collection_name_required, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String existing = findCollection(name);
+            if (existing != null && !existing.equals(initial)) {
+                Toast.makeText(this, R.string.collection_exists, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (name.contains("\n")) return;
+            done.pick(name);
+        }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void createCollection(NamePick done) {
+        collectionDialog(R.string.collection_new, "", name -> {
+            List<String> names = collections();
+            names.add(name);
+            storeCollections(names);
+            done.pick(name);
+        });
+    }
+
+    private void chooseCollection() {
+        List<String> names = collections();
+        if (names.isEmpty()) {
+            createCollection(this::assignSelection);
+            return;
+        }
+        String[] items = new String[names.size() + 1];
+        for (int i = 0; i < names.size(); i++) items[i] = names.get(i);
+        items[names.size()] = getString(R.string.collection_new);
+        dialog().setTitle(R.string.add_to_collection).setItems(items, (d, which) -> {
+            if (which == names.size()) createCollection(this::assignSelection);
+            else assignSelection(names.get(which));
+        }).show();
+    }
+
+    private void assignSelection(String name) {
+        for (Library.Book b : library.all()) if (selected.contains(b.id)) {
+            b.setCollection(name, true);
+            library.put(b);
+        }
+        exitSelection();
+        buildShelf();
+        reload();
+    }
+
+    private void manageCollections() {
+        List<String> names = collections();
+        AlertDialog.Builder b = dialog().setTitle(R.string.collections)
+                .setPositiveButton(R.string.collection_new, (d, w) -> createCollection(name -> {
+                    buildShelf();
+                    filter();
+                })).setNegativeButton(android.R.string.cancel, null);
+        if (names.isEmpty()) {
+            b.setMessage(R.string.collection_empty);
+        } else {
+            String[] items = names.toArray(new String[0]);
+            b.setItems(items, (d, which) -> collectionOptions(names.get(which)));
+        }
+        b.show();
+    }
+
+    private void collectionOptions(String name) {
+        String[] items = {getString(R.string.open), getString(R.string.rename), getString(R.string.delete)};
+        dialog().setTitle(name).setItems(items, (d, which) -> {
+            if (which == 0) {
+                prefs.put("shelfCollection", name);
+                buildShelf();
+                filter();
+            } else if (which == 1) renameCollection(name);
+            else confirmDeleteCollection(name);
+        }).show();
+    }
+
+    private void renameCollection(String old) {
+        collectionDialog(R.string.rename, old, name -> {
+            for (Library.Book b : library.all()) if (b.inCollection(old)) {
+                b.setCollection(old, false);
+                b.setCollection(name, true);
+                library.put(b);
+            }
+            List<String> names = collections();
+            names.remove(old);
+            names.add(name);
+            storeCollections(names);
+            if (old.equals(prefs.s("shelfCollection", ""))) prefs.put("shelfCollection", name);
+            buildShelf();
+            reload();
+        });
+    }
+
+    private void confirmDeleteCollection(String name) {
+        dialog().setTitle(name).setMessage(R.string.collection_delete_q)
+                .setPositiveButton(R.string.delete, (d, w) -> {
+                    for (Library.Book b : library.all()) if (b.inCollection(name)) {
+                        b.setCollection(name, false);
+                        library.put(b);
+                    }
+                    List<String> names = collections();
+                    names.remove(name);
+                    storeCollections(names);
+                    if (name.equals(prefs.s("shelfCollection", ""))) prefs.put("shelfCollection", "");
+                    buildShelf();
+                    reload();
+                }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private void settings() {
