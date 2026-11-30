@@ -5,7 +5,7 @@ import org.recto.reader.util.Natural;
 /** How the library list is narrowed and ordered. Pure, so the activity only applies the result. */
 public final class Shelf {
     public static final int SORT_RECENT = 0, SORT_TITLE = 1, SORT_AUTHOR = 2, SORT_PROGRESS = 3;
-    public static final int FILTER_ALL = 0, FILTER_NEW = 1, FILTER_READING = 2, FILTER_FINISHED = 3;
+    public static final int FILTER_ALL = 0, FILTER_NEW = 1, FILTER_READING = 2, FILTER_FINISHED = 3, FILTER_FAVORITES = 4;
     /** A book counts as finished once this much of it has been read. */
     public static final float FINISHED = 0.98f;
 
@@ -29,15 +29,20 @@ public final class Shelf {
     }
 
     public static int filter(int value) {
-        return value >= FILTER_ALL && value <= FILTER_FINISHED ? value : FILTER_ALL;
+        return value >= FILTER_ALL && value <= FILTER_FAVORITES ? value : FILTER_ALL;
+    }
+
+    public static boolean visible(int filter, long opened, float progress) {
+        return visible(filter, opened, progress, false);
     }
 
     /** New means never opened. Finished means opened and at least {@link #FINISHED}. */
-    public static boolean visible(int filter, long opened, float progress) {
+    public static boolean visible(int filter, long opened, float progress, boolean favorite) {
         switch (filter(filter)) {
             case FILTER_NEW: return opened <= 0;
             case FILTER_READING: return opened > 0 && progress < FINISHED;
             case FILTER_FINISHED: return opened > 0 && progress >= FINISHED;
+            case FILTER_FAVORITES: return favorite;
             default: return true;
         }
     }
