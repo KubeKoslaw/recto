@@ -33,15 +33,15 @@ public class ShelfTest {
         assertTrue(Shelf.compare(Shelf.SORT_PROGRESS, "A", null, 1, 0.2f, "B", null, 1, 0.9f) > 0);
     }
 
-    @Test public void coversFaceForwardAndNovelsAreSpines() {
+    @Test public void allBooksFaceForward() {
         assertTrue(Shelf.face("CBZ", false));
         assertTrue(Shelf.face("cbr", false));
         assertTrue(Shelf.face("jpg", false));
         assertTrue(Shelf.face("EPUB", true));
-        assertFalse(Shelf.face("EPUB", false));
-        assertFalse(Shelf.face("PDF", false));
-        assertFalse(Shelf.face("MOBI", false));
-        assertFalse(Shelf.face(null, false));
+        assertTrue(Shelf.face("EPUB", false));
+        assertTrue(Shelf.face("PDF", false));
+        assertTrue(Shelf.face("MOBI", false));
+        assertTrue(Shelf.face(null, false));
         assertEquals(Shelf.spineColor("same"), Shelf.spineColor("same"));
     }
 }

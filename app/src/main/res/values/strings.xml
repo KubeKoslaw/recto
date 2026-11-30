@@ -5,8 +5,21 @@
     <!-- Library -->
     <string name="open_file">Open file</string>
     <string name="add_folder">Add folder</string>
-    <string name="filter">Filter</string>
+    <string name="add_books">Add books</string>
     <string name="filter_hint">Title or author</string>
+    <string name="library_tagline">Your library, at your pace.</string>
+    <string name="library_heading">Your shelf</string>
+    <string name="continue_reading">Continue reading</string>
+    <string name="continue_open">Read now</string>
+    <string name="cover">Book cover</string>
+    <string name="empty_title">Your library starts here</string>
+    <string name="empty_action">Add your first book</string>
+    <string name="unknown_author">Unknown author</string>
+    <string name="reading_progress">Reading progress: %1$d%%</string>
+    <plurals name="books_count">
+        <item quantity="one">%d book</item>
+        <item quantity="other">%d books</item>
+    </plurals>
     <string name="sort_recent">Recent</string>
     <string name="sort_title">Title</string>
     <string name="sort_author">Author</string>
@@ -17,9 +30,7 @@
     <string name="shelf_finished">Finished</string>
     <string name="shelf_empty">Nothing matches this filter.</string>
     <string name="bookshelf">Bookshelf</string>
-    <string name="empty">No books yet.\n\nTap + to open a file, or add a folder so books, comics and documents in it show up here.\n\nPDF · EPUB · MOBI · AZW3 · FB2 · CBZ · CBR · CBT · DOCX · ODT · TXT · Markdown · HTML · images</string>
-    <string name="just_now">just now</string>
-    <string name="status_new">New</string>
+    <string name="empty">Open a single file or add a whole folder. Your reading position stays on this device.\n\nPDF · EPUB · MOBI · AZW3 · FB2 · CBZ · CBR · CBT · DOCX · ODT · TXT · Markdown · HTML · images</string>
     <string name="no_picker">No file picker available on this device</string>
     <string name="open">Open</string>
     <string name="remove">Remove from library</string>
@@ -48,11 +59,15 @@
     <string name="search_hint">Search in book</string>
     <string name="view_settings">View settings</string>
     <string name="more">More options</string>
+    <string name="reader_panel_title">Reading settings</string>
+    <string name="panel_text">Text</string>
+    <string name="panel_layout">Layout</string>
+    <string name="panel_screen">Screen</string>
     <string name="theme">Theme</string>
     <string name="theme_auto">Auto</string>
-    <string name="theme_light">Light</string>
+    <string name="theme_light">Paper</string>
     <string name="theme_sepia">Sepia</string>
-    <string name="theme_dark">Dark</string>
+    <string name="theme_dark">Atelier</string>
     <string name="theme_black">Black</string>
     <string name="font_size">Text size</string>
     <string name="font">Font</string>

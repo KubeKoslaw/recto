@@ -4,10 +4,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,13 +15,18 @@ import android.provider.DocumentsContract;
 import android.graphics.Rect;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.format.Formatter;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -29,6 +34,9 @@ import android.widget.Toast;
 
 import org.recto.reader.shelf.Shelf;
 import org.recto.reader.shelf.ShelfBoard;
+import org.recto.reader.ui.Chrome;
+import org.recto.reader.ui.Palette;
+import org.recto.reader.ui.Typefaces;
 import org.recto.reader.util.Text;
 
 import java.util.ArrayList;
@@ -48,9 +56,16 @@ public final class LibraryActivity extends Activity {
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
     private Prefs prefs;
     private Library library;
+    private Palette palette;
     private ScrollView scroller;
     private ShelfBoard board;
-    private TextView empty;
+    private TextView empty, emptyTitle, librarySummary;
+    private TextView continueTitle, continueAuthor, continuePercent;
+    private ImageView continueCover;
+    private ProgressBar continueProgress;
+    private View continueCard;
+    private Library.Book continueBook;
+    private String continueId;
     private EditText query;
     private List<Library.Book> all = new ArrayList<>();
     private final List<Library.Book> shown = new ArrayList<>();
@@ -65,11 +80,21 @@ public final class LibraryActivity extends Activity {
         super.onCreate(state);
         library = Library.get(this);
         setContentView(R.layout.activity_library);
+        palette = new Palette(isNight());
         edgeToEdge();
         scroller = findViewById(R.id.scroller);
         board = findViewById(R.id.board);
         empty = findViewById(R.id.empty);
+        emptyTitle = findViewById(R.id.emptyTitle);
+        librarySummary = findViewById(R.id.librarySummary);
+        continueCard = findViewById(R.id.continueCard);
+        continueTitle = findViewById(R.id.continueTitle);
+        continueAuthor = findViewById(R.id.continueAuthor);
+        continuePercent = findViewById(R.id.continuePercent);
+        continueCover = findViewById(R.id.continueCover);
+        continueProgress = findViewById(R.id.continueProgress);
         query = findViewById(R.id.query);
+        styleLibrary();
         board.setPick(new ShelfBoard.Pick() {
             @Override public void open(int index, Rect screen) { openBook(shown.get(index), screen); }
 
@@ -77,11 +102,27 @@ public final class LibraryActivity extends Activity {
                 menuBounds = screen;
                 bookMenu(shown.get(index));
             }
+
+            @Override public void cover(int index, String id) {
+                if (index < 0 || index >= shown.size()) return;
+                Library.Book b = shown.get(index);
+                if (!id.equals(b.id)) return;
+                Bitmap cached = Covers.cached(id);
+                if (cached != null) {
+                    board.setCover(id, cached);
+                    return;
+                }
+                Covers.load(LibraryActivity.this, b, (loadedId, loaded) -> runOnUiThread(() -> {
+                    if (!isDestroyed()) board.setCover(loadedId, loaded);
+                }));
+            }
         });
-        findViewById(R.id.open).setOnClickListener(v -> pickFile());
-        findViewById(R.id.folder).setOnClickListener(v -> pickFolder());
+        findViewById(R.id.open).setOnClickListener(this::addMenu);
+        findViewById(R.id.emptyAction).setOnClickListener(this::addMenu);
         findViewById(R.id.menu).setOnClickListener(this::menu);
         findViewById(R.id.filter).setOnClickListener(v -> toggleFilter());
+        continueCard.setOnClickListener(v -> openContinue());
+        findViewById(R.id.continueOpen).setOnClickListener(v -> openContinue());
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
 
@@ -153,11 +194,103 @@ public final class LibraryActivity extends Activity {
 
     private int dp(float v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
 
+    private void styleLibrary() {
+        findViewById(R.id.root).setBackgroundColor(palette.background);
+        scroller.setBackgroundColor(palette.background);
+        TextView title = findViewById(R.id.libraryTitle);
+        title.setTypeface(Typefaces.display(this));
+        title.setTextColor(palette.accent);
+        TextView heading = findViewById(R.id.libraryHeading);
+        heading.setTypeface(Typefaces.display(this));
+        heading.setTextColor(palette.text);
+        Chrome.muted(this, findViewById(R.id.librarySubtitle), palette);
+        Chrome.muted(this, librarySummary, palette);
+        Chrome.icon(this, findViewById(R.id.filter), palette);
+        Chrome.icon(this, findViewById(R.id.menu), palette);
+        ImageButton add = findViewById(R.id.open);
+        add.setImageTintList(ColorStateList.valueOf(palette.onAccent));
+        add.setBackground(Chrome.rounded(this, palette.accent, 30));
+        query.setTypeface(Typefaces.body(this));
+        query.setTextColor(palette.text);
+        query.setHintTextColor(palette.muted);
+        query.setBackground(Chrome.rounded(this, palette.surfaceAlt, 14));
+        query.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        continueCard.setBackground(Chrome.card(this, palette));
+        continueTitle.setTypeface(Typefaces.display(this));
+        continueTitle.setTextColor(palette.text);
+        Chrome.muted(this, continueAuthor, palette);
+        Chrome.muted(this, continuePercent, palette);
+        TextView eyebrow = findViewById(R.id.continueEyebrow);
+        eyebrow.setTypeface(Typefaces.medium(this));
+        eyebrow.setTextColor(palette.accent);
+        Chrome.chip(this, findViewById(R.id.continueOpen), palette, true);
+        continueCover.setBackground(Chrome.rounded(this, palette.accentSoft, 8));
+        continueCover.setClipToOutline(true);
+        continueProgress.setProgressTintList(ColorStateList.valueOf(palette.accent));
+        continueProgress.setProgressBackgroundTintList(ColorStateList.valueOf(palette.outline));
+
+        emptyTitle.setTypeface(Typefaces.display(this));
+        emptyTitle.setTextColor(palette.text);
+        Chrome.muted(this, empty, palette);
+        Chrome.chip(this, findViewById(R.id.emptyAction), palette, true);
+    }
+
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this, palette.night ? R.style.AppTheme_Dialog_Atelier : R.style.AppTheme_Dialog_Paper);
+    }
+
     // ---- list -------------------------------------------------------------------------------------
 
     private void reload() {
         all = library.all();
+        updateContinue();
         filter();
+    }
+
+    private void updateContinue() {
+        continueBook = null;
+        for (Library.Book b : all) {
+            if (b.opened > 0 && b.uri != null && b.progress < Shelf.FINISHED) {
+                continueBook = b;
+                break;
+            }
+        }
+        if (continueBook == null) {
+            continueId = null;
+            continueCard.setVisibility(View.GONE);
+            return;
+        }
+        continueCard.setVisibility(View.VISIBLE);
+        continueId = continueBook.id;
+        continueTitle.setText(continueBook.title == null ? "?" : continueBook.title);
+        String author = continueBook.author == null || continueBook.author.isEmpty() ? continueBook.format : continueBook.author;
+        continueAuthor.setText(author == null || author.isEmpty() ? getString(R.string.unknown_author) : author);
+        int percent = Math.round(Math.max(0, Math.min(1, continueBook.progress)) * 100);
+        continuePercent.setText(percent + "%");
+        continueProgress.setProgress(percent * 10);
+        continueProgress.setContentDescription(getString(R.string.reading_progress, percent));
+        continueCover.setScaleType(ImageView.ScaleType.CENTER);
+        continueCover.setPadding(dp(14), dp(20), dp(14), dp(20));
+        continueCover.setColorFilter(palette.accent);
+        continueCover.setImageResource(R.drawable.ic_book);
+        Bitmap cover = Covers.cached(continueBook.id);
+        if (cover != null) showContinueCover(cover);
+        else Covers.load(this, continueBook, (id, loaded) -> runOnUiThread(() -> {
+            if (!isDestroyed() && id.equals(continueId) && loaded != null) showContinueCover(loaded);
+        }));
+    }
+
+    private void showContinueCover(Bitmap cover) {
+        continueCover.setPadding(0, 0, 0, 0);
+        continueCover.clearColorFilter();
+        continueCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        continueCover.setImageBitmap(cover);
+    }
+
+    private void openContinue() {
+        if (continueBook != null && continueBook.uri != null)
+            startReader(Uri.parse(continueBook.uri), continueBook, null);
     }
 
     private void filter() {
@@ -174,34 +307,29 @@ public final class LibraryActivity extends Activity {
                 b.title, b.author, b.opened, b.progress));
         List<ShelfBoard.Slot> slots = new ArrayList<>();
         for (Library.Book b : shown) {
-            boolean face = Shelf.face(b.format, b.comic);
-            ShelfBoard.Slot slot = new ShelfBoard.Slot(b.id, b.title, face, b.opened > 0 ? b.progress : 0f, Shelf.spineColor(b.id));
-            if (face) {
-                Bitmap bmp = Covers.cached(b.id);
-                slot.cover = bmp;
-                if (bmp == null) Covers.load(this, b, (id, loaded) -> runOnUiThread(() -> {
-                    if (!isDestroyed()) board.setCover(id, loaded);
-                }));
-            }
+            String author = b.author == null || b.author.isEmpty() ? b.format : b.author;
+            ShelfBoard.Slot slot = new ShelfBoard.Slot(b.id, b.title, author == null ? "" : author, true,
+                    b.opened > 0 ? b.progress : 0f, Shelf.spineColor(b.id));
+            slot.cover = Covers.cached(b.id);
             slots.add(slot);
         }
         board.setNight(isNight());
         board.setMotion(prefs.animations());
         board.setSlots(slots);
-        scroller.setBackgroundColor(board.wallColor());
-        if (shown.isEmpty() && !all.isEmpty()) empty.setText(R.string.shelf_empty);
+        board.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
+        int count = shown.size();
+        librarySummary.setText(getResources().getQuantityString(R.plurals.books_count, count, count));
+        boolean noBooks = all.isEmpty();
+        if (shown.isEmpty() && !noBooks) empty.setText(R.string.shelf_empty);
         else empty.setText(R.string.empty);
         empty.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
+        emptyTitle.setVisibility(noBooks ? View.VISIBLE : View.GONE);
+        findViewById(R.id.emptyAction).setVisibility(noBooks ? View.VISIBLE : View.GONE);
     }
 
     private void buildShelf() {
         LinearLayout row = findViewById(R.id.shelfRow);
         row.removeAllViews();
-        int sort = Shelf.sort(prefs.shelfSort());
-        int[] sortLabels = {R.string.sort_recent, R.string.sort_title, R.string.sort_author, R.string.sort_progress};
-        for (int i = 0; i < sortLabels.length; i++) shelfChip(row, sortLabels[i], i == sort, "shelfSort", i);
-        View gap = new View(this);
-        row.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));
         int filter = Shelf.filter(prefs.shelfFilter());
         int[] filterLabels = {R.string.shelf_all, R.string.shelf_new, R.string.shelf_reading, R.string.shelf_finished};
         for (int i = 0; i < filterLabels.length; i++) shelfChip(row, filterLabels[i], i == filter, "shelfFilter", i);
@@ -211,10 +339,8 @@ public final class LibraryActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(label);
         t.setTextSize(13);
-        t.setGravity(android.view.Gravity.CENTER);
-        t.setPadding(dp(12), dp(6), dp(12), dp(6));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMarginEnd(dp(6));
+        lp.setMarginEnd(dp(8));
         row.addView(t, lp);
         chip(t, on);
         t.setOnClickListener(v -> {
@@ -239,6 +365,18 @@ public final class LibraryActivity extends Activity {
     }
 
     // ---- opening ----------------------------------------------------------------------------------
+
+    private void addMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, REQ_OPEN, 0, R.string.open_file);
+        menu.getMenu().add(0, REQ_FOLDER, 1, R.string.add_folder);
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == REQ_OPEN) pickFile();
+            else pickFolder();
+            return true;
+        });
+        menu.show();
+    }
 
     private void pickFile() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -307,16 +445,67 @@ public final class LibraryActivity extends Activity {
     }
 
     private void bookMenu(Library.Book b) {
-        String[] items = {getString(R.string.open), getString(R.string.remove)};
-        new AlertDialog.Builder(this).setTitle(b.title).setItems(items, (d, which) -> {
-            if (which == 0) openBook(b);
-            else {
-                library.remove(b.id);
-                Covers.forget(this, b.id);
-                releaseIfUnused(b.uri);
-                reload();
-            }
-        }).show();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(20), dp(24), dp(4));
+        ImageView cover = new ImageView(this);
+        cover.setBackground(Chrome.rounded(this, palette.accentSoft, 8));
+        cover.setClipToOutline(true);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Bitmap bitmap = Shelf.face(b.format, b.comic) ? Covers.cached(b.id) : null;
+        if (bitmap != null) cover.setImageBitmap(bitmap);
+        else cover.setImageResource(R.drawable.ic_book);
+        LinearLayout.LayoutParams coverParams = new LinearLayout.LayoutParams(dp(96), dp(144));
+        coverParams.gravity = Gravity.CENTER_HORIZONTAL;
+        coverParams.bottomMargin = dp(20);
+        box.addView(cover, coverParams);
+
+        TextView title = new TextView(this);
+        title.setText(b.title == null ? "?" : b.title);
+        title.setTypeface(Typefaces.display(this));
+        title.setTextColor(palette.text);
+        title.setTextSize(28);
+        title.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.addView(title);
+        TextView author = new TextView(this);
+        author.setText(b.author == null || b.author.isEmpty() ? getString(R.string.unknown_author) : b.author);
+        author.setGravity(Gravity.CENTER_HORIZONTAL);
+        author.setTextSize(15);
+        author.setPadding(0, dp(4), 0, dp(12));
+        Chrome.muted(this, author, palette);
+        box.addView(author);
+
+        StringBuilder meta = new StringBuilder();
+        if (b.format != null && !b.format.isEmpty()) meta.append(b.format);
+        if (b.size > 0) {
+            if (meta.length() > 0) meta.append("  ·  ");
+            meta.append(Formatter.formatShortFileSize(this, b.size));
+        }
+        if (b.pages > 0) {
+            if (meta.length() > 0) meta.append("  ·  ");
+            meta.append(getString(R.string.info_pages)).append(": ").append(b.pages);
+        }
+        if (b.opened > 0) {
+            if (meta.length() > 0) meta.append("  ·  ");
+            meta.append(Math.round(b.progress * 100)).append('%');
+        }
+        TextView details = new TextView(this);
+        details.setText(meta.toString());
+        details.setGravity(Gravity.CENTER_HORIZONTAL);
+        details.setTextSize(13);
+        Chrome.muted(this, details, palette);
+        box.addView(details);
+
+        dialog().setView(box)
+                .setPositiveButton(R.string.open, (d, w) -> openBook(b, null))
+                .setNeutralButton(R.string.remove, (d, w) -> {
+                    library.remove(b.id);
+                    Covers.forget(this, b.id);
+                    releaseIfUnused(b.uri);
+                    reload();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private void releaseIfUnused(String uri) {
@@ -452,11 +641,19 @@ public final class LibraryActivity extends Activity {
 
     private void menu(View anchor) {
         PopupMenu m = new PopupMenu(this, anchor);
-        m.getMenu().add(0, 1, 0, R.string.settings);
-        m.getMenu().add(0, 2, 0, R.string.folders);
-        m.getMenu().add(0, 3, 0, R.string.about);
+        int[] sorting = {R.string.sort_recent, R.string.sort_title, R.string.sort_author, R.string.sort_progress};
+        for (int i = 0; i < sorting.length; i++) m.getMenu().add(0, 10 + i, i, sorting[i]);
+        m.getMenu().add(0, 1, 4, R.string.settings);
+        m.getMenu().add(0, 2, 5, R.string.folders);
+        m.getMenu().add(0, 3, 6, R.string.about);
         m.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
+            int id = item.getItemId();
+            if (id >= 10 && id <= 13) {
+                prefs.put("shelfSort", id - 10);
+                filter();
+                return true;
+            }
+            switch (id) {
                 case 1: settings(); break;
                 case 2: manageFolders(); break;
                 default: about();
@@ -473,7 +670,9 @@ public final class LibraryActivity extends Activity {
         TextView themeLabel = new TextView(this);
         themeLabel.setText(R.string.app_theme);
         themeLabel.setTextSize(13);
-        themeLabel.setPadding(0, dp(8), 0, dp(4));
+        themeLabel.setTypeface(Typefaces.medium(this));
+        themeLabel.setTextColor(palette.text);
+        themeLabel.setPadding(0, dp(8), 0, dp(8));
         box.addView(themeLabel);
         final int[] themeNames = {R.string.theme_system, R.string.theme_light, R.string.theme_dark};
         LinearLayout row = new LinearLayout(this);
@@ -481,8 +680,7 @@ public final class LibraryActivity extends Activity {
         for (int i = 0; i < 3; i++) {
             TextView t = new TextView(this);
             t.setText(themeNames[i]);
-            t.setGravity(android.view.Gravity.CENTER);
-            t.setPadding(dp(4), dp(8), dp(4), dp(8));
+            t.setTextSize(13);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             lp.setMarginEnd(dp(6));
             row.addView(t, lp);
@@ -504,27 +702,25 @@ public final class LibraryActivity extends Activity {
         addSwitch(box, R.string.low_memory, "lowMem", false);
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        new AlertDialog.Builder(this).setTitle(R.string.settings).setView(sv)
+        dialog().setTitle(R.string.settings).setView(sv)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     if (prefs.appTheme() != themeApplied) recreate();
                 }).show();
     }
 
     private void chip(TextView t, boolean on) {
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(18));
-        if (on) g.setColor(themeColor(android.R.attr.colorAccent));
-        else g.setStroke(dp(1), 0x66888888);
-        t.setBackground(g);
-        t.setTextColor(themeColor(on ? android.R.attr.colorBackground : android.R.attr.textColorPrimary));
+        Chrome.chip(this, t, palette, on);
     }
 
     private void addSwitch(LinearLayout box, int label, String key, boolean def) {
         Switch s = new Switch(this);
         s.setText(label);
         s.setTextSize(15);
+        s.setTypeface(Typefaces.body(this));
+        s.setTextColor(palette.text);
+        s.setMinHeight(dp(48));
         s.setChecked(prefs.b(key, def));
-        s.setPadding(0, dp(12), 0, dp(12));
+        s.setPadding(0, dp(8), 0, dp(8));
         s.setOnCheckedChangeListener((b, v) -> prefs.put(key, v));
         box.addView(s);
     }
@@ -534,7 +730,7 @@ public final class LibraryActivity extends Activity {
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {}
-        new AlertDialog.Builder(this).setTitle(getString(R.string.app_name) + " " + version)
+        dialog().setTitle(getString(R.string.app_name) + " " + version)
                 .setMessage(R.string.about_text).setPositiveButton(android.R.string.ok, null).show();
     }
 
@@ -545,12 +741,5 @@ public final class LibraryActivity extends Activity {
             sb.append(s);
         }
         return sb.toString();
-    }
-
-    private int themeColor(int attr) {
-        android.content.res.TypedArray a = obtainStyledAttributes(new int[]{attr});
-        int c = a.getColor(0, 0xff888888);
-        a.recycle();
-        return c;
     }
 }

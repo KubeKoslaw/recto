@@ -1,16 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="light_bg">#FAF9F6</color>
-    <color name="light_text">#1C1B1A</color>
-    <color name="light_text2">#6B6863</color>
-    <color name="light_accent">#2F6F5E</color>
-    <color name="dark_bg">#121212</color>
-    <color name="dark_text">#ECEAE6</color>
-    <color name="dark_text2">#A5A29C</color>
-    <color name="dark_accent">#8CCFBB</color>
-    <color name="bar">#F0161616</color>
-    <color name="panel">#FF1C1C1C</color>
-    <color name="icon_bg">#2F6F5E</color>
-    <color name="shelf_wall">#F4EFE6</color>
-    <color name="shelf_wall_dark">#1C1916</color>
+    <color name="light_bg">#F7F4EE</color>
+    <color name="light_surface">#FFFDF8</color>
+    <color name="light_text">#1D2522</color>
+    <color name="light_text2">#626760</color>
+    <color name="light_accent">#176B57</color>
+    <color name="dark_bg">#121311</color>
+    <color name="dark_surface">#1D1F1B</color>
+    <color name="dark_text">#E8E5DC</color>
+    <color name="dark_text2">#AAA89F</color>
+    <color name="dark_accent">#C3A875</color>
+    <color name="panel">#FF1D1F1B</color>
+    <color name="icon_bg">#176B57</color>
 </resources>
