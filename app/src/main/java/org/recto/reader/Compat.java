@@ -38,9 +38,11 @@ final class Compat {
             if (c != null) c.setSystemBarsAppearance(lightBars ? light : 0, light);
         }
 
-        static void systemBars(Window w, boolean show) {
+        static void systemBars(Window w, boolean show, boolean lightBars) {
             WindowInsetsController c = w.getInsetsController();
             if (c == null) return;
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            c.setSystemBarsAppearance(lightBars ? light : 0, light);
             if (show) c.show(WindowInsets.Type.systemBars());
             else {
                 c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
