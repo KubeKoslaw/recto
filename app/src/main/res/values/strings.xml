@@ -35,6 +35,19 @@
     <string name="cancel_selection">Cancel selection</string>
     <string name="compact_view">Compact view</string>
     <string name="no_selection">Select at least one book</string>
+    <string name="edit_metadata">Edit book details</string>
+    <string name="cover_options">Cover</string>
+    <string name="choose_cover">Choose image</string>
+    <string name="regenerate_cover">Regenerate from book</string>
+    <string name="cover_updated">Cover updated</string>
+    <string name="cover_update_failed">This image cannot be used as a cover</string>
+    <string name="metadata_saved">Book details updated</string>
+    <string name="duplicates">Possible duplicates</string>
+    <string name="no_duplicates">No possible duplicates found.</string>
+    <plurals name="moved_count">
+        <item quantity="one">Updated file location for %d book</item>
+        <item quantity="other">Updated file locations for %d books</item>
+    </plurals>
     <plurals name="selected_count">
         <item quantity="one">%d selected</item>
         <item quantity="other">%d selected</item>

@@ -51,7 +51,7 @@ import java.util.concurrent.Executors;
 
 /** Home screen: recently read books, books found in chosen folders, open-file button. */
 public final class LibraryActivity extends Activity {
-    private static final int REQ_OPEN = 1, REQ_FOLDER = 2;
+    private static final int REQ_OPEN = 1, REQ_FOLDER = 2, REQ_COVER = 3;
     private static boolean scannedThisRun;
 
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
@@ -66,7 +66,7 @@ public final class LibraryActivity extends Activity {
     private ProgressBar continueProgress;
     private View continueCard;
     private Library.Book continueBook;
-    private String continueId;
+    private String continueId, coverBookId;
     private EditText query;
     private List<Library.Book> all = new ArrayList<>();
     private final List<Library.Book> shown = new ArrayList<>();
@@ -450,6 +450,10 @@ public final class LibraryActivity extends Activity {
         super.onActivityResult(req, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (req == REQ_COVER) {
+            storeCustomCover(uri);
+            return;
+        }
         try {
             getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (Exception ignored) {}
@@ -560,6 +564,31 @@ public final class LibraryActivity extends Activity {
         actions.addView(favorite, actionParams);
         actions.addView(organise, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(actions);
+        if (b.uri != null) {
+            String path = Uri.decode(Uri.parse(b.uri).getLastPathSegment());
+            TextView file = new TextView(this);
+            file.setText(getString(R.string.info_file) + ": " + (path == null ? b.uri : path));
+            file.setTextSize(11);
+            file.setMaxLines(3);
+            file.setPadding(0, dp(8), 0, 0);
+            Chrome.muted(this, file, palette);
+            box.addView(file);
+        }
+
+        LinearLayout metadataActions = new LinearLayout(this);
+        metadataActions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView editMetadata = new TextView(this), coverButton = new TextView(this);
+        editMetadata.setText(R.string.edit_metadata);
+        coverButton.setText(R.string.cover_options);
+        editMetadata.setTextSize(13);
+        coverButton.setTextSize(13);
+        Chrome.chip(this, editMetadata, palette, false);
+        Chrome.chip(this, coverButton, palette, false);
+        LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        editParams.setMarginEnd(dp(6));
+        metadataActions.addView(editMetadata, editParams);
+        metadataActions.addView(coverButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        box.addView(metadataActions);
 
         AlertDialog bookDialog = dialog().setView(box)
                 .setPositiveButton(R.string.open, (d, w) -> openBook(b, null))
@@ -584,6 +613,80 @@ public final class LibraryActivity extends Activity {
             selectionMode = true;
             updateSelectionHeader();
             chooseCollection();
+        });
+        editMetadata.setOnClickListener(v -> {
+            bookDialog.dismiss();
+            editMetadata(b);
+        });
+        coverButton.setOnClickListener(v -> {
+            bookDialog.dismiss();
+            coverOptions(b);
+        });
+    }
+
+    private void editMetadata(Library.Book b) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText title = new EditText(this), author = new EditText(this);
+        title.setHint(R.string.info_title);
+        author.setHint(R.string.info_author);
+        title.setSingleLine(true);
+        author.setSingleLine(true);
+        title.setText(b.title);
+        author.setText(b.author);
+        box.addView(title);
+        box.addView(author);
+        dialog().setTitle(R.string.edit_metadata).setView(box)
+                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                    String newTitle = title.getText().toString().trim();
+                    if (!newTitle.isEmpty()) b.title = newTitle;
+                    b.author = author.getText().toString().trim();
+                    b.metadataEdited = true;
+                    library.put(b);
+                    reload();
+                    Toast.makeText(this, R.string.metadata_saved, Toast.LENGTH_SHORT).show();
+                }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void coverOptions(Library.Book b) {
+        String[] items = {getString(R.string.choose_cover), getString(R.string.regenerate_cover)};
+        dialog().setTitle(R.string.cover_options).setItems(items, (d, which) -> {
+            if (which == 0) pickCover(b.id);
+            else {
+                Covers.forget(this, b.id);
+                reload();
+            }
+        }).show();
+    }
+
+    private void pickCover(String id) {
+        coverBookId = id;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try {
+            startActivityForResult(intent, REQ_COVER);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.no_picker, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void storeCustomCover(Uri uri) {
+        final String id = coverBookId;
+        if (id == null) return;
+        bg.execute(() -> {
+            boolean ok = false;
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                ok = in != null && Covers.importImage(this, id, in);
+            } catch (Exception ignored) {}
+            final boolean saved = ok;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                coverBookId = null;
+                Toast.makeText(this, saved ? R.string.cover_updated : R.string.cover_update_failed, Toast.LENGTH_SHORT).show();
+                if (saved) reload();
+            });
         });
     }
 
@@ -622,6 +725,7 @@ public final class LibraryActivity extends Activity {
                 if (!complete) incomplete.add(f);
             }
             Set<String> ids = new HashSet<>();
+            final int[] movedCount = {0};
             List<Library.Book> updates = new ArrayList<>();
             for (Library.Book b : found) {
                 if (!ids.add(b.id)) continue;
@@ -629,11 +733,20 @@ public final class LibraryActivity extends Activity {
                 if (old == null) {
                     // Same document already known under another id (e.g. its size was not reported).
                     Library.Book same = library.findByUri(b.uri);
-                    if (same != null) ids.add(same.id); else updates.add(b);
+                    if (same != null) {
+                        ids.add(same.id);
+                        Library.Book known = same.copy();
+                        known.folder = true;
+                        known.size = b.size;
+                        known.format = b.format;
+                        if (!known.metadataEdited) known.title = b.title;
+                        updates.add(known);
+                    } else updates.add(b);
                 } else if (old.uri == null || !old.uri.equals(b.uri)) {
                     Library.Book moved = old.copy(); // never mutate shared entries off the UI thread
                     moved.uri = b.uri;
                     updates.add(moved);
+                    movedCount[0]++;
                 }
             }
             List<String> removes = new ArrayList<>();
@@ -645,7 +758,11 @@ public final class LibraryActivity extends Activity {
             }
             library.putAll(updates, removes);
             runOnUiThread(() -> {
-                if (!isDestroyed()) reload();
+                if (isDestroyed()) return;
+                reload();
+                if (movedCount[0] > 0) Toast.makeText(this,
+                        getResources().getQuantityString(R.plurals.moved_count, movedCount[0], movedCount[0]),
+                        Toast.LENGTH_SHORT).show();
             });
         });
     }
@@ -729,9 +846,10 @@ public final class LibraryActivity extends Activity {
         m.getMenu().add(0, 4, 4, R.string.select_books);
         m.getMenu().add(0, 5, 5, R.string.compact_view).setCheckable(true).setChecked(prefs.b("compactLibrary", false));
         m.getMenu().add(0, 6, 6, R.string.collections);
-        m.getMenu().add(0, 1, 7, R.string.settings);
-        m.getMenu().add(0, 2, 8, R.string.folders);
-        m.getMenu().add(0, 3, 9, R.string.about);
+        m.getMenu().add(0, 7, 7, R.string.duplicates);
+        m.getMenu().add(0, 1, 8, R.string.settings);
+        m.getMenu().add(0, 2, 9, R.string.folders);
+        m.getMenu().add(0, 3, 10, R.string.about);
         m.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
             if (id >= 10 && id <= 13) {
@@ -749,11 +867,35 @@ public final class LibraryActivity extends Activity {
                     filter();
                     break;
                 case 6: manageCollections(); break;
+                case 7: showDuplicates(); break;
                 default: break;
             }
             return true;
         });
         m.show();
+    }
+
+    private void showDuplicates() {
+        List<List<Library.Book>> groups = LibraryAudit.duplicates(all);
+        if (groups.isEmpty()) {
+            dialog().setTitle(R.string.duplicates).setMessage(R.string.no_duplicates)
+                    .setPositiveButton(android.R.string.ok, null).show();
+            return;
+        }
+        StringBuilder message = new StringBuilder();
+        int limit = Math.min(groups.size(), 10);
+        for (int i = 0; i < limit; i++) {
+            List<Library.Book> group = groups.get(i);
+            if (message.length() > 0) message.append("\n\n");
+            message.append(group.get(0).title).append(" · ").append(group.size()).append("×");
+            for (Library.Book b : group) {
+                message.append('\n').append(b.format == null ? "" : b.format).append(" · ")
+                        .append(Formatter.formatShortFileSize(this, b.size));
+            }
+        }
+        if (groups.size() > limit) message.append("\n…");
+        dialog().setTitle(R.string.duplicates).setMessage(message.toString())
+                .setPositiveButton(android.R.string.ok, null).show();
     }
 
     private void startSelection() {
