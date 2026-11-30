@@ -4,7 +4,7 @@ A minimal, fast, low-memory reader for Android for **books, comics, manga and do
 It is free software (GPL-3.0-or-later) and has **no dependencies, no ads, no tracking and no
 network permission at all**.
 
-The whole app is a ~130 KB APK. It runs on Android 5.0 and newer (API 21+) and is tested on
+The whole app is a ~280 KB APK. It runs on Android 5.0 and newer (API 21+) and is tested on
 Android 7.0 and Android 16.
 
 <p>
@@ -26,10 +26,9 @@ Android 7.0 and Android 16.
 
 ## Features
 
-* Library of recently read books on a shelf: novels and documents stand as spines, comics and
-  manga as covers, with a bookmark ribbon for progress. Optionally add folders and books inside
-  them (and their subfolders) show up automatically. Opening a book grows it from the shelf
-  when page-turn animations are on.
+* Paper and Atelier library themes with front covers, horizontal titles, reading progress and a
+  Continue reading card. Optionally add folders and books inside them (and their subfolders) show
+  up automatically. Opening a book grows its cover when page-turn animations are on.
 * "Open with" from any file manager, `content://` and `file://`.
 * Remembers the position in every book, including across font size changes and rotation
   (the reading position is anchored to a character, so it never drifts). Bookmarks keep
@@ -47,7 +46,7 @@ Android 7.0 and Android 16.
 * Reading brightness can follow the system or stay at a chosen level. One custom font
   (TTF, OTF or WOFF) can be used for reflowable books; it is copied into the app and
   served only inside the page, with no file path exposed.
-* Reflowable books: Light / Sepia / Dark / Black themes, book, system or custom fonts, line spacing,
+* Reflowable books: Paper / Sepia / Atelier / Black themes, book, system or custom fonts, line spacing,
   margins, justification, hyphenation, paged (CSS columns) or scroll mode, table of contents,
   full-text search, internal links and footnotes with "back".
 * PDF: continuous or paged, fit width / page, dark mode inversion (hue-preserving), page links,
@@ -72,7 +71,7 @@ Requirements: JDK 17 or newer and the Android SDK (platform 36, build tools are 
 
 ```sh
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # or set ANDROID_HOME
-./gradlew assembleRelease      # minified, signed release APK (~130 KB)
+./gradlew assembleRelease      # minified, signed release APK (~280 KB)
 ./gradlew assembleDebug        # debug build
 ./gradlew test lint            # unit tests and lint
 ```
