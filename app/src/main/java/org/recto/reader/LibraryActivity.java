@@ -186,7 +186,7 @@ public final class LibraryActivity extends Activity {
         scroller.setBackgroundColor(palette.background);
         TextView title = findViewById(R.id.libraryTitle);
         title.setTypeface(Typefaces.display(this));
-        title.setTextColor(palette.text);
+        title.setTextColor(palette.accent);
         TextView heading = findViewById(R.id.libraryHeading);
         heading.setTypeface(Typefaces.display(this));
         heading.setTextColor(palette.text);

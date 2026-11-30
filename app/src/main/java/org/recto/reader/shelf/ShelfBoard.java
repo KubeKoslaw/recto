@@ -226,7 +226,8 @@ public final class ShelfBoard extends View {
             if (more && line < maxLines - 1) {
                 int end = at + n;
                 for (int k = end - 1; k > at; k--) {
-                    if (Character.isWhitespace(value.charAt(k))) {
+                    char ch = value.charAt(k);
+                    if (Character.isWhitespace(ch) || ch == '-' || ch == '–' || ch == '—') {
                         n = k - at + 1;
                         break;
                     }

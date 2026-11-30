@@ -12,9 +12,13 @@ import org.recto.reader.fixed.PageSource;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,6 +39,7 @@ final class Covers {
     /** Opens documents to make missing thumbnails (slow). */
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final Set<String> pending = new HashSet<>();
+    private static final Map<String, List<Loaded>> listeners = new HashMap<>();
     /** Thumbnails that could not be made now for a passing reason; retried on the next app start. */
     private static final Set<String> skipped = Collections.synchronizedSet(new HashSet<>());
     /** Formats that never have a cover picture: no need to open (and convert) them. */
@@ -152,13 +157,18 @@ final class Covers {
         return s.render(0, scale, new Rect(0, 0, Math.max(1, Math.round(sz[0] * scale)), Math.max(1, Math.round(sz[1] * scale))), true);
     }
 
-    /** Generates a missing thumbnail for a library entry in the background. */
+    /** Generates a missing thumbnail; all callers waiting for the same id get the result. */
     private static void request(Context c, Library.Book book, Loaded done) {
         synchronized (pending) {
+            List<Loaded> queue = listeners.get(book.id);
+            if (queue == null) {
+                queue = new ArrayList<>();
+                listeners.put(book.id, queue);
+            }
+            queue.add(done);
             if (!pending.add(book.id)) return;
         }
         worker.execute(() -> {
-            Opener.Doc d = null;
             try {
                 if (!known(c, book.id)) generate(c, book);
             } catch (Source.NotSeekable | FileNotFoundException | SecurityException | OutOfMemoryError e) {
@@ -167,10 +177,14 @@ final class Covers {
                 if (e.message == R.string.err_memory) skipped.add(book.id); else markNone(c, book.id);
             } catch (Throwable e) {
                 markNone(c, book.id); // unsupported or broken document
-            } finally {
-                synchronized (pending) { pending.remove(book.id); }
             }
-            done.loaded(book.id, fromFile(c, book.id));
+            List<Loaded> queue;
+            synchronized (pending) {
+                pending.remove(book.id);
+                queue = listeners.remove(book.id);
+            }
+            Bitmap b = fromFile(c, book.id);
+            if (queue != null) for (Loaded listener : queue) listener.loaded(book.id, b);
         });
     }
 
