@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 — 2026-12-01
 
 - Added favorites, custom collections, multi-select actions and a compact library list.
 - Added manual title and author editing without overwriting changes when a book is reopened.
