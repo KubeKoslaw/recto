@@ -11,6 +11,7 @@ import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
@@ -22,49 +23,48 @@ import org.recto.reader.ui.Typefaces;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A responsive cover gallery with horizontal titles and an optional Paper shelf plank. */
+/** A responsive cover gallery with horizontal titles and a compact list mode. */
 public final class ShelfBoard extends View {
     public static final class Slot {
         public final String id, title, author;
-        public final boolean face;
         public final float progress;
-        public final int color;
-        public Bitmap cover;
+        Bitmap cover;
+        String firstLine, secondLine, byline, percent;
+        float percentWidth;
+        int measuredAt;
         boolean coverRequested, selected;
         final Rect box = new Rect(), coverBox = new Rect();
 
-        public Slot(String id, String title, String author, boolean face, float progress, int color) {
+        public Slot(String id, String title, String author, float progress) {
             this.id = id;
             this.title = title;
             this.author = author;
-            this.face = face;
             this.progress = progress;
-            this.color = color;
-        }
-
-        public Slot(String id, String title, boolean face, float progress, int color) {
-            this(id, title, null, face, progress, color);
         }
     }
 
     public interface Pick {
-        void open(int index, Rect screen);
-        void menu(int index, Rect screen);
+        void open(int index);
+        void menu(int index);
         void cover(int index, String id);
         void select(int index);
+        void restoreTop(int y);
     }
 
-    private final BookDraw books = new BookDraw();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint coverPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint authorPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final List<Slot> slots = new ArrayList<>();
-    private final RectF body = new RectF();
-    private final List<Integer> rowEnd = new ArrayList<>();
+    private final RectF body = new RectF(), coverFrame = new RectF();
+    private final Rect visible = new Rect();
+    private final ViewTreeObserver.OnScrollChangedListener scroll = this::updateVisible;
+    private int columns, stride, first, end, layoutVersion, sizeStep;
+    private int topBook;
     private Palette palette = new Palette(false);
     private Pick pick;
-    private boolean night, motion, compact, selectionMode;
-    private int gapX, gapY, padX, padY, plankH, contentH;
+    private boolean motion, compact, selectionMode;
+    private int gapX, gapY, padX, padY, contentH;
     private float titleLine, authorLine;
     private int pressed = -1;
     private float downX, downY;
@@ -74,19 +74,17 @@ public final class ShelfBoard extends View {
         if (downIndex < 0) return;
         longFired = true;
         if (pick == null) return;
-        if (selectionMode) pick.select(downIndex); else pick.menu(downIndex, screen(downIndex));
+        if (selectionMode) pick.select(downIndex); else pick.menu(downIndex);
     };
 
     public ShelfBoard(Context c, AttributeSet a) {
         super(c, a);
         float d = getResources().getDisplayMetrics().density;
-        books.setDensity(d);
         gapX = Math.round(14 * d);
-        gapY = Math.round(22 * d);
-        padX = Math.round(20 * d);
-        padY = Math.round(12 * d);
-        plankH = Math.round(6 * d);
-        titlePaint.setTypeface(Typefaces.display(c));
+        gapY = Math.round(16 * d);
+        padX = Math.round(16 * d);
+        padY = Math.round(6 * d);
+        titlePaint.setTypeface(Typefaces.medium(c));
         titlePaint.setTextAlign(Paint.Align.CENTER);
         authorPaint.setTypeface(Typefaces.body(c));
         authorPaint.setTextAlign(Paint.Align.CENTER);
@@ -96,7 +94,6 @@ public final class ShelfBoard extends View {
     public void setPick(Pick pick) { this.pick = pick; }
 
     public void setNight(boolean night) {
-        this.night = night;
         palette = new Palette(night);
         titlePaint.setColor(palette.text);
         authorPaint.setColor(palette.muted);
@@ -105,6 +102,12 @@ public final class ShelfBoard extends View {
 
     /** A pressed cover lifts a little. Off when motion is disabled. */
     public void setMotion(boolean motion) { this.motion = motion; }
+
+    public void setSizeStep(int step) {
+        if (sizeStep == step) return;
+        sizeStep = step;
+        requestLayout();
+    }
 
     public void setCompact(boolean compact) {
         if (this.compact == compact) return;
@@ -118,19 +121,23 @@ public final class ShelfBoard extends View {
         invalidate();
     }
 
-    public int wallColor() { return palette.background; }
-
     public void setSlots(List<Slot> next) {
+        removeCallbacks(longPress);
+        downIndex = -1;
+        first = end = 0;
+        topBook = 0;
         slots.clear();
         if (next != null) slots.addAll(next);
         pressed = -1;
         requestLayout();
+        invalidate();
         sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
     }
 
     public void setCover(String id, Bitmap cover) {
         if (id == null || cover == null) return;
-        for (Slot s : slots) {
+        for (int i = first; i < end; i++) {
+            Slot s = slots.get(i);
             if (id.equals(s.id)) {
                 s.cover = cover;
                 invalidate();
@@ -146,8 +153,15 @@ public final class ShelfBoard extends View {
         setMeasuredDimension(w, Math.max(1, contentH));
     }
 
+    @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w, h, oldW, oldH);
+        if (oldW == 0 || w == oldW || topBook <= 0 || topBook >= slots.size()) return;
+        // Keep the top row anchored when folding changes the number of columns.
+        if (pick != null) pick.restoreTop(slots.get(topBook).box.top);
+    }
+
     private void place(int width) {
-        rowEnd.clear();
+        layoutVersion++;
         if (slots.isEmpty()) {
             contentH = 1;
             return;
@@ -155,8 +169,8 @@ public final class ShelfBoard extends View {
         float d = getResources().getDisplayMetrics().density;
         float sd = getResources().getDisplayMetrics().scaledDensity;
         float fontScale = getResources().getConfiguration().fontScale;
-        titlePaint.setTextSize(15 * sd);
-        authorPaint.setTextSize(11.5f * sd);
+        titlePaint.setTextSize((compact ? 15 : 14) * sd);
+        authorPaint.setTextSize(12 * sd);
         Paint.FontMetrics titleMetrics = titlePaint.getFontMetrics();
         Paint.FontMetrics authorMetrics = authorPaint.getFontMetrics();
         titleLine = titleMetrics.descent - titleMetrics.ascent;
@@ -165,15 +179,16 @@ public final class ShelfBoard extends View {
             placeCompact(width);
             return;
         }
-        int labelH = Math.round(29 * d + 2 * titleLine + authorLine);
+        int labelH = Math.round(24 * d + 2 * titleLine + authorLine);
         int available = Math.max(1, width - 2 * padX);
-        int minColumn = Math.round(104 * d * Math.max(1f, fontScale * .9f));
-        int columns = Math.max(1, Math.min(6, (available + gapX) / Math.max(1, minColumn)));
+        int minColumn = Math.round((104 + 24 * sizeStep) * d * Math.max(1f, fontScale * .9f));
+        columns = Math.max(1, Math.min(6 - sizeStep, (available + gapX) / Math.max(1, minColumn)));
         columns = Math.min(columns, slots.size());
         int cellW = (available - gapX * (columns - 1)) / columns;
-        int coverW = Math.min(cellW, Math.round(124 * d));
+        int coverW = Math.min(cellW, Math.round((124 + 24 * sizeStep) * d));
         int coverH = Math.round(coverW * 1.5f);
-        int cellH = coverH + (night ? 0 : plankH) + labelH;
+        int cellH = coverH + labelH;
+        stride = cellH + gapY;
         int rows = (slots.size() + columns - 1) / columns;
         for (int i = 0; i < slots.size(); i++) {
             int row = i / columns, col = i % columns;
@@ -183,62 +198,66 @@ public final class ShelfBoard extends View {
             Slot s = slots.get(i);
             s.coverBox.set(coverX, y, coverX + coverW, y + coverH);
             s.box.set(x, y, x + cellW, y + cellH);
-            if (col == columns - 1 || i == slots.size() - 1) rowEnd.add(i + 1);
         }
         contentH = padY * 2 + rows * cellH + (rows - 1) * gapY;
     }
 
     private void placeCompact(int width) {
         float d = getResources().getDisplayMetrics().density;
-        int rowGap = Math.round(5 * d);
-        int cellW = Math.max(1, width - 2 * padX);
-        int coverW = Math.round(48 * d), coverH = Math.round(72 * d);
-        int cellH = Math.max(Math.round(88 * d), Math.round(2 * titleLine + authorLine + 35 * d));
+        columns = Shelf.listColumns(width / d, getResources().getConfiguration().fontScale);
+        int cellW = Math.max(1, (width - 2 * padX - (columns - 1) * gapX) / columns);
+        int coverW = Math.round((40 + sizeStep * 10) * d), coverH = Math.round((56 + sizeStep * 14) * d);
+        stride = Math.max(coverH + Math.round(16 * d), Math.round(2 * titleLine + authorLine + 18 * d));
         for (int i = 0; i < slots.size(); i++) {
-            int y = padY + i * (cellH + rowGap);
+            int y = padY + i / columns * stride;
+            int x = padX + i % columns * (cellW + gapX);
             Slot s = slots.get(i);
-            int coverY = y + (cellH - coverH) / 2;
-            s.coverBox.set(padX, coverY, padX + coverW, coverY + coverH);
-            s.box.set(padX, y, padX + cellW, y + cellH);
-            rowEnd.add(i + 1);
+            int coverY = y + (stride - coverH) / 2;
+            s.coverBox.set(x, coverY, x + coverW, coverY + coverH);
+            s.box.set(x, y, x + cellW, y + stride);
         }
-        contentH = padY * 2 + slots.size() * cellH + (slots.size() - 1) * rowGap;
+        contentH = padY * 2 + (slots.size() + columns - 1) / columns * stride;
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getViewTreeObserver().addOnScrollChangedListener(scroll);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        getViewTreeObserver().removeOnScrollChangedListener(scroll);
+        removeCallbacks(longPress);
+        super.onDetachedFromWindow();
+    }
+
+    private void updateVisible() {
+        if (stride <= 0 || slots.isEmpty() || !getLocalVisibleRect(visible)) return;
+        topBook = Math.max(0, (visible.top - padY) / stride) * columns;
+        int from = Shelf.firstVisible(visible.top - padY, stride, columns);
+        int to = Math.min(slots.size(), ((visible.bottom - padY) / stride + 2) * columns);
+        if (from == first && to == end) return;
+        // Off-screen bitmaps belong to the bounded cover cache, not the shelf.
+        for (int i = first; i < end; i++) {
+            if (i >= from && i < to) continue;
+            Slot s = slots.get(i);
+            s.cover = null;
+            s.coverRequested = false;
+        }
+        first = from;
+        end = to;
+        invalidate();
     }
 
     @Override protected void onDraw(Canvas c) {
-        c.drawColor(palette.background);
-        int start = 0;
-        for (int end : rowEnd) {
-            if (start >= slots.size()) break;
-            if (!night && !compact) drawPlank(c, padX, slots.get(start).coverBox.bottom, getWidth() - padX);
-            for (int i = start; i < end; i++) drawSlot(c, i);
-            start = end;
-        }
-        requestVisibleCovers();
-    }
-
-    private void requestVisibleCovers() {
-        if (pick == null || slots.isEmpty()) return;
-        Rect visible = new Rect();
-        if (!getGlobalVisibleRect(visible)) return;
-        int[] location = new int[2];
-        getLocationOnScreen(location);
-        visible.offset(-location[0], -location[1]);
-        visible.inset(0, -gapY); // prepare the next row just before it enters the screen
-        for (int i = 0; i < slots.size(); i++) {
+        updateVisible();
+        for (int i = first; i < end; i++) {
             Slot s = slots.get(i);
-            if (s.coverRequested || s.cover != null || !Rect.intersects(visible, s.coverBox)) continue;
-            s.coverRequested = true;
-            pick.cover(i, s.id);
+            if (pick != null && !s.coverRequested) {
+                s.coverRequested = true;
+                pick.cover(i, s.id);
+            }
+            drawSlot(c, i);
         }
-    }
-
-    private void drawPlank(Canvas c, int left, int top, int right) {
-        float d = getResources().getDisplayMetrics().density;
-        paint.setColor(palette.surfaceAlt);
-        c.drawRoundRect(left, top - 2 * d, right, top + plankH, 3 * d, 3 * d, paint);
-        paint.setColor(palette.outline);
-        c.drawRect(left + 2 * d, top + plankH - d, right - 2 * d, top + plankH, paint);
     }
 
     private void drawSlot(Canvas c, int i) {
@@ -250,17 +269,10 @@ public final class ShelfBoard extends View {
         float d = getResources().getDisplayMetrics().density;
         body.set(s.coverBox);
         if (motion && i == pressed) body.offset(0, -5 * d);
-        books.draw(c, body, true, s.title, s.color, s.cover, 0f);
-        float textTop = s.coverBox.bottom + (night ? 10 * d : plankH + 8 * d);
-        float width = s.box.width() - 8 * d;
-        String title = s.title == null || s.title.isEmpty() ? "?" : s.title;
-        drawWrapped(c, title, titlePaint, titleLine, s.box.centerX(), textTop, width, 2);
-        String author = s.author == null ? "" : s.author;
-        if (!author.isEmpty()) {
-            Paint.FontMetrics fm = authorPaint.getFontMetrics();
-            float baseline = textTop + 2 * titleLine + 3 * d - fm.ascent;
-            c.drawText(fit(author, authorPaint, width), s.box.centerX(), baseline, authorPaint);
-        }
+        drawCover(c, body, s.cover);
+        float textTop = s.coverBox.bottom + 9 * d;
+        measureLabel(s, d);
+        drawLabel(c, s, s.box.centerX(), textTop, 2, 3 * d);
         float progressY = s.box.bottom - 4 * d;
         float left = s.coverBox.left, right = s.coverBox.right;
         drawProgress(c, s, left, right, progressY);
@@ -271,36 +283,38 @@ public final class ShelfBoard extends View {
         Slot s = slots.get(i);
         float d = getResources().getDisplayMetrics().density;
         body.set(s.coverBox);
-        books.draw(c, body, true, s.title, s.color, s.cover, 0f);
-        float left = s.coverBox.right + 16 * d;
-        float width = Math.max(1, s.box.right - left - 4 * d);
-        float textTop = s.box.top + 10 * d;
+        drawCover(c, body, s.cover);
+        float left = s.coverBox.right + 12 * d;
+        measureLabel(s, d);
+        if (s.percent != null)
+            c.drawText(s.percent, s.box.right - s.percentWidth / 2, s.box.centerY() - authorPaint.ascent() / 2, authorPaint);
         titlePaint.setTextAlign(Paint.Align.LEFT);
         authorPaint.setTextAlign(Paint.Align.LEFT);
-        String title = s.title == null || s.title.isEmpty() ? "?" : s.title;
-        drawWrapped(c, title, titlePaint, titleLine, left, textTop, width, 2);
-        String author = s.author == null ? "" : s.author;
-        if (!author.isEmpty()) {
-            Paint.FontMetrics fm = authorPaint.getFontMetrics();
-            float baseline = textTop + 2 * titleLine + 3 * d - fm.ascent;
-            c.drawText(fit(author, authorPaint, width), left, baseline, authorPaint);
-        }
-        drawProgress(c, s, left, s.box.right - 4 * d, s.box.bottom - 5 * d);
+        int lines = s.secondLine == null ? 1 : 2;
+        float textTop = s.box.centerY() - (lines * titleLine + authorLine) / 2f - 4 * d;
+        drawLabel(c, s, left, textTop, lines, 2 * d);
+        drawProgress(c, s, left, s.box.right, s.box.bottom - 6 * d);
         titlePaint.setTextAlign(Paint.Align.CENTER);
         authorPaint.setTextAlign(Paint.Align.CENTER);
         drawSelection(c, s);
     }
 
+    private void drawCover(Canvas c, RectF bounds, Bitmap cover) {
+        if (cover == null || cover.isRecycled()) return;
+        float scale = Math.min(bounds.width() / cover.getWidth(), bounds.height() / cover.getHeight());
+        float w = cover.getWidth() * scale / 2, h = cover.getHeight() * scale / 2;
+        coverFrame.set(bounds.centerX() - w, bounds.centerY() - h, bounds.centerX() + w, bounds.centerY() + h);
+        c.drawBitmap(cover, null, coverFrame, coverPaint);
+    }
+
     private void drawProgress(Canvas c, Slot s, float left, float right, float y) {
+        if (s.progress <= 0) return;
         float d = getResources().getDisplayMetrics().density;
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(palette.outline);
         c.drawRect(left, y - 3 * d, right, y, paint);
-        float progress = Math.max(0f, Math.min(1f, s.progress));
-        if (progress > 0) {
-            paint.setColor(palette.accent);
-            c.drawRect(left, y - 3 * d, left + (right - left) * progress, y, paint);
-        }
+        paint.setColor(palette.accent);
+        c.drawRect(left, y - 3 * d, left + (right - left) * Math.min(1f, s.progress), y, paint);
     }
 
     private void drawSelection(Canvas c, Slot s) {
@@ -324,10 +338,28 @@ public final class ShelfBoard extends View {
         paint.setStyle(Paint.Style.FILL);
     }
 
-    private static void drawWrapped(Canvas c, String value, Paint p, float lineHeight,
-                                    float centerX, float top, float width, int maxLines) {
-        int at = 0, length = value.length();
-        Paint.FontMetrics fm = p.getFontMetrics();
+    private void drawLabel(Canvas c, Slot s, float x, float top, int lines, float gap) {
+        float baseline = top - titlePaint.ascent();
+        if (s.firstLine != null) c.drawText(s.firstLine, x, baseline, titlePaint);
+        if (s.secondLine != null) c.drawText(s.secondLine, x, baseline + titleLine, titlePaint);
+        if (s.byline != null) c.drawText(s.byline, x, top + lines * titleLine + gap - authorPaint.ascent(), authorPaint);
+    }
+
+    private void measureLabel(Slot s, float d) {
+        if (s.measuredAt == layoutVersion) return;
+        s.measuredAt = layoutVersion;
+        s.firstLine = s.secondLine = null;
+        float width = compact ? s.box.right - s.coverBox.right - 12 * d : s.box.width() - 8 * d;
+        if (compact && s.progress > 0) {
+            s.percent = Math.round(s.progress * 100) + "%";
+            s.percentWidth = authorPaint.measureText(s.percent);
+            width -= s.percentWidth + 10 * d;
+        }
+        width = Math.max(1, width);
+        s.byline = s.author == null ? null : fit(s.author, authorPaint, width);
+        String value = s.title == null || s.title.isEmpty() ? "?" : s.title;
+        Paint p = titlePaint;
+        int at = 0, length = value.length(), maxLines = 2;
         for (int line = 0; line < maxLines && at < length; line++) {
             while (at < length && Character.isWhitespace(value.charAt(at))) at++;
             int n = p.breakText(value, at, length, true, width, null);
@@ -345,8 +377,8 @@ public final class ShelfBoard extends View {
             }
             String row = value.substring(at, Math.min(length, at + n)).trim();
             if (line == maxLines - 1 && more) row = fit(value.substring(at).trim(), p, width);
-            float baseline = top + line * lineHeight - fm.ascent;
-            c.drawText(row, centerX, baseline, p);
+            if (line == 0) s.firstLine = row;
+            else s.secondLine = row;
             at += n;
             if (line == maxLines - 1 && more) return;
         }
@@ -359,16 +391,8 @@ public final class ShelfBoard extends View {
     }
 
     private int hit(float x, float y) {
-        for (int i = slots.size() - 1; i >= 0; i--) if (slots.get(i).box.contains((int) x, (int) y)) return i;
+        for (int i = first; i < end; i++) if (slots.get(i).box.contains((int) x, (int) y)) return i;
         return -1;
-    }
-
-    private Rect screen(int index) {
-        Rect b = new Rect(slots.get(index).coverBox);
-        int[] loc = new int[2];
-        getLocationOnScreen(loc);
-        b.offset(loc[0], loc[1]);
-        return b;
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -398,7 +422,7 @@ public final class ShelfBoard extends View {
                 pressed = -1;
                 invalidate();
                 if (!longFired && up >= 0 && hit(e.getX(), e.getY()) == up && pick != null) {
-                    if (selectionMode) pick.select(up); else pick.open(up, screen(up));
+                    if (selectionMode) pick.select(up); else pick.open(up);
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
@@ -455,11 +479,11 @@ public final class ShelfBoard extends View {
             if (id == HOST_VIEW_ID) return ShelfBoard.this.performAccessibilityAction(action, args);
             if (id < 0 || id >= slots.size() || pick == null) return false;
             if (action == AccessibilityNodeInfo.ACTION_CLICK) {
-                if (selectionMode) pick.select(id); else pick.open(id, screen(id));
+                if (selectionMode) pick.select(id); else pick.open(id);
                 return true;
             }
             if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) {
-                if (selectionMode) pick.select(id); else pick.menu(id, screen(id));
+                if (selectionMode) pick.select(id); else pick.menu(id);
                 return true;
             }
             return false;

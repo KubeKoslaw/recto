@@ -63,11 +63,4 @@
         <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
         <item name="android:scaleType">center</item>
     </style>
-
-    <style name="LibButton">
-        <item name="android:layout_width">48dp</item>
-        <item name="android:layout_height">48dp</item>
-        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
-        <item name="android:scaleType">center</item>
-    </style>
 </resources>

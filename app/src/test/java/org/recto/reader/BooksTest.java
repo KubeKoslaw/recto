@@ -94,6 +94,14 @@ public class BooksTest {
                 "OEBPS/fonts/f.otf", obf);
     }
 
+    @Test public void firstPageImageMustPrecedeChapterText() throws Exception {
+        MemBook book = new MemBook();
+        book.addChapter("<head><title>Title</title></head><body><svg><image xlink:href='front%20page.jpg'/></svg></body>");
+        book.addResource("front page.jpg", "image/jpeg", new byte[]{1, 2, 3});
+        assertEquals(3, book.leadingImage(book.chapterHtml(0)).length);
+        assertNull(book.leadingImage("<p>First paragraph</p><img src='front%20page.jpg'>"));
+    }
+
     @Test public void epub3() throws Exception {
         EpubBook b = new EpubBook(new ZipArchive(new BytesSeekable(epub(true))));
         assertEquals("My Book", b.title);

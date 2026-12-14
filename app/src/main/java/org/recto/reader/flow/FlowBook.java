@@ -66,6 +66,17 @@ public abstract class FlowBook implements Closeable {
     /** Encoded cover image, or null. */
     public byte[] cover() throws IOException { return null; }
 
+    /** A frontispiece at the start of the first chapter, without a declared cover. */
+    public byte[] leadingImage(String html) throws IOException {
+        String path = EpubBook.leadingImage(html, dirOf(chapters.get(0).path));
+        if (path == null) return null;
+        Resource image = resource(path);
+        if (image == null) return null;
+        try (InputStream in = image.data) {
+            return image.mime.startsWith("image/") ? Text.readAll(in, 32 << 20) : null;
+        }
+    }
+
     private HashMap<String, Integer> pathIndex, foldedIndex;
     private int indexedChapters = -1;
 

@@ -4,6 +4,9 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
+import org.recto.reader.io.BytesSeekable;
+
+import java.io.IOException;
 
 /** FONT records are decoded without allocating the size the header claims. */
 public class MobiFontTest {
@@ -44,5 +47,35 @@ public class MobiFontTest {
         be32(r, 12, 24);
         r[24] = 1; r[25] = 2; r[26] = 3; r[27] = 4;
         assertArrayEquals(new byte[]{1, 2, 3, 4}, MobiBook.font(r));
+    }
+
+    @Test(expected = IOException.class)
+    public void corruptCdicBitsRejected() throws IOException {
+        int rec0 = 110, rec1 = rec0 + 256, rec2 = rec1 + 1296, rec3 = rec2 + 32;
+        byte[] d = new byte[rec3 + 4];
+        System.arraycopy("BOOKMOBI".getBytes(), 0, d, 60, 8);
+        d[77] = 4; // 4 records
+        be32(d, 78, rec0);
+        be32(d, 86, rec1);
+        be32(d, 94, rec2);
+        be32(d, 102, rec3);
+
+        d[rec0] = 0x44; d[rec0 + 1] = 0x48; // compression = 17480 (HUFF/CDIC)
+        d[rec0 + 9] = 1; // textRecords = 1
+        System.arraycopy("MOBI".getBytes(), 0, d, rec0 + 16, 4);
+        be32(d, rec0 + 20, 232);
+        be32(d, rec0 + 112, 1); // huffOffset
+        be32(d, rec0 + 116, 2); // huffCount
+
+        System.arraycopy("HUFF".getBytes(), 0, d, rec1, 4);
+        be32(d, rec1 + 8, 16);
+        be32(d, rec1 + 12, 1040);
+        for (int i = 0; i < 256; i++) be32(d, rec1 + 16 + i * 4, 0x81);
+
+        System.arraycopy("CDIC".getBytes(), 0, d, rec2, 4);
+        be32(d, rec2 + 8, 1);
+        be32(d, rec2 + 12, 30); // bits = 30 -> exceeds cap
+
+        MobiBook.parse(new BytesSeekable(d), "bad.mobi");
     }
 }

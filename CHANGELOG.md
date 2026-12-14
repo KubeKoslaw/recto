@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0 — 2026-12-14
+
+- Added JSON reading backup export/restore for progress, bookmarks, notes and settings, automatic `.bak` library recovery and a 32 MiB save limit safeguard.
+- Added text highlights and optional notes in reflowable books, per-book text settings and the Black theme.
+- Added left-edge brightness swipe, auto-opening the next comic volume, optional clock/battery/ETA status bar, reading status actions (mark read/unread, reset progress) and cover size options.
+- Improved folder scanning with pull-to-refresh, deep scan, move tracking, hidden-book restoration, unreadable-folder warnings and faster text-file cover previews.
+- Hardened RAR/MOBI/ZIP parsers and fixed zoom patch bitmap recycling, two-page ETA tracking, high-scale brightness swipes and synchronized library writes.
+
 ## 1.6.0 — 2026-12-01
 
 - Added favorites, custom collections, multi-select actions and a compact library list.

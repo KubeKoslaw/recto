@@ -10,8 +10,6 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.RectF;
 import android.net.Uri;
@@ -21,10 +19,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.text.format.Formatter;
-import android.util.TypedValue;
 import android.view.ActionMode;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -50,7 +48,6 @@ import org.recto.reader.flow.FlowView;
 import org.recto.reader.flow.UserFont;
 import org.recto.reader.marks.Marks;
 import org.recto.reader.screen.Light;
-import org.recto.reader.shelf.OpenCover;
 import org.recto.reader.ui.Chrome;
 import org.recto.reader.ui.Palette;
 import org.recto.reader.ui.Typefaces;
@@ -83,12 +80,11 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
     private View root, top, bottom, panelScroll;
     private FrameLayout content;
     private LinearLayout panel;
-    private TextView title, chapterLabel, pageLabel, status;
+    private TextView title, chapterLabel, pageLabel, status, noteButton;
     private SeekBar seek;
     private ProgressBar progress;
     private boolean uiShown, seeking, showStatus, destroyed;
     private int chromeGen, panelGen;
-    private OpenCover openCover;
     private int insetTop, insetBottom, insetLeft, insetRight, cutTop, cutBottom, cutLeft, cutRight;
     private Object backCallback;
     private final HashMap<Integer, List<Object[]>> pdfLinks = new HashMap<>();
@@ -102,6 +98,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        setResult(RESULT_OK);
         prefs = new Prefs(this);
         library = Library.get(this);
         palette = new Palette(isNight());
@@ -121,7 +118,6 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
 
         applyChrome();
         edgeToEdge();
-        if (getIntent().hasExtra("recto.l")) attachOpen();
         if (prefs.keepScreenOn()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyBrightness();
         applyOrientation();
@@ -158,19 +154,27 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
 
     @Override protected void onPause() {
         super.onPause();
+        handler.removeCallbacks(clockTick);
+        lastTurn = 0;
         savePosition();
         if (flowView != null) flowView.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (doc != null) refreshStatus();
         if (flowView != null) flowView.onResume();
         if (!uiShown) setSystemBars(false);
     }
 
+    @Override protected void onStop() {
+        super.onStop();
+        // A trip outside the reader may have changed the watched folders.
+        if (!isFinishing() && !isChangingConfigurations()) setResult(RESULT_CANCELED);
+    }
+
     @Override protected void onDestroy() {
         destroyed = true;
-        if (openCover != null) openCover.stop();
         handler.removeCallbacksAndMessages(null);
         if (pageView != null) pageView.release();
         else if (doc != null && doc.pages != null) doc.close();
@@ -270,6 +274,51 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         }
     }
 
+    private boolean lightCandidate, adjustingLight;
+    private float startX, startY, initialLight;
+
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            startX = e.getX();
+            startY = e.getY();
+            lightCandidate = !uiShown && !panelVisible() && doc != null && startX < insetLeft + dp(32)
+                    && prefs.b("edgeLight", false);
+        } else if (lightCandidate && !adjustingLight) {
+            float dy = Math.abs(e.getY() - startY);
+            if (e.getPointerCount() > 1 || Math.abs(e.getX() - startX) > dp(12)) lightCandidate = false;
+            else if (action == MotionEvent.ACTION_MOVE && dy > dp(18)) {
+                initialLight = prefs.brightness();
+                if (Light.system(initialLight)) {
+                    int raw = android.provider.Settings.System.getInt(
+                            getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
+                    int max = 255;
+                    if (raw > 255) {
+                        int res = android.content.res.Resources.getSystem().getIdentifier(
+                                "config_screenBrightnessSettingMaximum", "integer", "android");
+                        if (res != 0) max = Math.max(255, android.content.res.Resources.getSystem().getInteger(res));
+                    }
+                    initialLight = Math.max(.05f, Math.min(1f, raw / (float) max));
+                }
+                e.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(e);
+                e.setAction(action);
+                adjustingLight = true;
+            }
+        }
+        if (!adjustingLight) return super.dispatchTouchEvent(e);
+        if (action == MotionEvent.ACTION_MOVE) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = Math.max(.05f, Math.min(1f, initialLight + (startY - e.getY()) / Math.max(1, root.getHeight())));
+            getWindow().setAttributes(lp);
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (action == MotionEvent.ACTION_UP) prefs.put("brightness", getWindow().getAttributes().screenBrightness);
+            else applyBrightness();
+            adjustingLight = lightCandidate = false;
+        }
+        return true;
+    }
+
     private void applyBrightness() {
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.screenBrightness = Light.window(prefs.brightness());
@@ -290,11 +339,11 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         }
     }
 
-    private int dp(float v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
+    private int dp(float v) { return Chrome.dp(this, v); }
 
     boolean isNight() {
         int t = prefs.appTheme();
-        if (t != 0) return t == 2;
+        if (t != 0) return t >= 2;
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
@@ -311,22 +360,23 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
 
     private void applyChrome() {
         palette = new Palette(readerNight());
-        int bar = Palette.alpha(palette.surface, 248);
-        top.setBackgroundColor(bar);
-        bottom.setBackgroundColor(bar);
-        panelScroll.setBackgroundColor(palette.surface);
-        title.setTypeface(Typefaces.display(this));
+        top.setBackgroundColor(palette.surface);
+        bottom.setBackgroundColor(palette.surface);
+        panelScroll.setBackground(Chrome.rounded(this, palette.surface, 22));
+        title.setTypeface(Typefaces.medium(this));
         title.setTextColor(palette.text);
-        title.setTextSize(20);
+        title.setTextSize(17);
         Chrome.muted(this, chapterLabel, palette);
         pageLabel.setTypeface(Typefaces.medium(this));
-        pageLabel.setTextColor(palette.text);
+        pageLabel.setTextColor(palette.accent);
         int[] buttons = {R.id.back, R.id.toc, R.id.search, R.id.settings, R.id.more};
         for (int id : buttons) Chrome.icon(this, (ImageButton) findViewById(id), palette);
         ColorStateList accent = ColorStateList.valueOf(palette.accent);
         seek.setProgressTintList(accent);
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(palette.outline));
         seek.setThumbTintList(accent);
         progress.setIndeterminateTintList(accent);
+        if (noteButton != null) Chrome.chip(this, noteButton, palette, true);
         setSystemBars(uiShown);
         if (panelVisible()) buildPanel();
     }
@@ -342,7 +392,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         bg.execute(() -> {
             try {
                 Opener.Doc d = Opener.open(getApplicationContext(), uri, password);
-                Library.Book e = library.find(d.id);
+                Library.Book e = library.findByUri(uri.toString());
                 if (d.pages != null && d.pages.count() > 0) {
                     int p = e != null ? fixedPage(e.pos, d.pages.count()) : 0;
                     float[] s = new float[2];
@@ -356,7 +406,6 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
                     if (destroyed) d.close();
                     else show(d);
                 });
-                Covers.fromDoc(getApplicationContext(), d);
             } catch (Opener.PasswordNeeded e) {
                 handler.post(this::askPassword);
             } catch (Opener.Failure e) {
@@ -388,7 +437,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             return;
         }
         final Uri picked = data.getData();
-        final String name = fontName(picked);
+        final String name = Source.info(this, picked).name;
         if (!UserFont.supported(name)) {
             Toast.makeText(this, R.string.font_bad, Toast.LENGTH_SHORT).show();
             if (panelVisible()) buildPanel();
@@ -416,14 +465,6 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
                 if (panelVisible()) buildPanel();
             });
         });
-    }
-
-    private String fontName(Uri u) {
-        try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
-        } catch (Exception ignored) {}
-        String last = u.getLastPathSegment();
-        return last == null ? "" : last;
     }
 
     private void chooseFont(int i) {
@@ -472,7 +513,6 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
 
     private void fail(String msg) {
         if (destroyed) return;
-        if (openCover != null) openCover.dismiss();
         progress.setVisibility(View.GONE);
         dialog().setTitle(R.string.cannot_open).setMessage(msg)
                 .setPositiveButton(android.R.string.ok, (d, w) -> finish())
@@ -491,32 +531,28 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         doc = d;
         progress.setVisibility(View.GONE);
         long now = System.currentTimeMillis();
-        entry = library.find(d.id);
-        if (entry == null) {
-            // Same document known under another id (e.g. found by a folder scan without its size).
-            Library.Book same = library.findByUri(uri.toString());
-            if (same != null) {
-                library.remove(same.id);
-                Covers.forget(this, same.id);
-                entry = same.copy();
-                entry.id = d.id;
-            }
-        }
+        entry = library.findByUri(uri.toString());
         if (entry == null) {
             entry = new Library.Book();
-            entry.id = d.id;
+            entry.id = library.availableId(d.id);
             entry.added = now;
         }
-        entry.uri = uri.toString();
+        String previousCover = entry.coverKey();
+        if (!entry.folder) entry.uri = uri.toString();
         if (!entry.metadataEdited) {
             entry.title = d.title;
             entry.author = d.author;
         }
         entry.format = d.format;
-        entry.comic = d.comic;
-        entry.size = d.size;
+        entry.hidden = false;
+        entry.updateSource(d.size, d.modified);
+        d.id = entry.coverKey();
         entry.opened = now;
         library.put(entry);
+        bg.execute(() -> {
+            if (!previousCover.equals(d.id)) Covers.forget(this, previousCover);
+            Covers.fromDoc(getApplicationContext(), d);
+        });
         try {
             getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (Exception ignored) {}
@@ -529,8 +565,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         boolean search = flowView != null || (d.pages instanceof PdfSource && PdfSource.canSearch());
         findViewById(R.id.search).setVisibility(search ? View.VISIBLE : View.GONE);
         applyChrome();
-        updateLabels();
-        if (openCover != null) openCover.reveal();
+        refreshStatus();
     }
 
     private void showFixed(Opener.Doc d) {
@@ -548,14 +583,16 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         applyFixedOptions();
         pageView.setSource(d.pages, page, off, d.firstW, d.firstH);
         seek.setMax(Math.max(1, count - 1));
-        showStatus = !d.comic;
+        showStatus = prefs.b(d.comic ? "comicStatus" : "status", !d.comic);
         if (d.comic) status.setTextColor(Color.WHITE);
         status.setVisibility(showStatus ? View.VISIBLE : View.GONE);
         loadLinks(page);
     }
 
     private void showFlow(Opener.Doc d) {
+        prefs.bind(entry);
         flowView = new FlowView(this);
+        flowView.setMarks(entry.marks);
         flowView.setListener(this);
         flowView.setTapZones(prefs.tapZones());
         flowView.setSpreadMode(prefs.spread());
@@ -576,12 +613,12 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             tp = -1;
         }
         seek.setMax(1000);
-        showStatus = true;
+        showStatus = prefs.b("status", true);
         FlowView.Style s = style();
         root.setBackgroundColor(s.bg);
         status.setTextColor(s.fg);
         flowView.open(d.book, s, ch, tp, frac);
-        status.setVisibility(View.VISIBLE);
+        status.setVisibility(showStatus ? View.VISIBLE : View.GONE);
     }
 
     // ---- fixed layout options -------------------------------------------------------------------
@@ -589,21 +626,30 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
     private void applyFixedOptions() {
         if (pageView == null || doc == null) return;
         boolean comic = doc.comic;
-        int mode = entry.mode >= 0 ? entry.mode : prefs.i(comic ? "comicMode" : "docMode", comic ? MODE_PAGED : MODE_CONTINUOUS);
-        boolean rtl = entry.dir >= 0 ? entry.dir == 1 : (doc.rtl || (comic && prefs.b("comicRtl", false)));
-        boolean fitWidth = entry.fit >= 0 ? entry.fit == 1 : prefs.b(comic ? "comicFitWidth" : "docFitWidth", false);
-        boolean invert = entry.invert >= 0 ? entry.invert == 1 : (!comic && isNight() && prefs.b("autoInvert", true));
+        boolean invert = fixedInvert();
         boolean dark = isNight() || invert;
         Palette fixed = new Palette(dark);
         int bg = comic ? Color.BLACK : (dark ? fixed.surface : fixed.surfaceAlt);
         root.setBackgroundColor(comic ? Color.BLACK : fixed.background);
-        pageView.setOptions(mode == MODE_CONTINUOUS, rtl, fitWidth, invert, prefs.animations(), prefs.tapZones(), prefs.lowMemory(), bg);
+        pageView.setOptions(fixedMode() == MODE_CONTINUOUS, fixedRtl(), fixedWidth(), invert, prefs.animations(), prefs.tapZones(), prefs.lowMemory(), bg);
         pageView.setSpreadMode(prefs.spread());
         if (!comic) status.setTextColor(fixed.muted);
     }
 
+    private int fixedMode() {
+        return entry.mode >= 0 ? entry.mode : doc.comic ? prefs.i("comicMode", MODE_PAGED) : prefs.i("docMode", MODE_CONTINUOUS);
+    }
+
+    private boolean fixedWidth() {
+        return entry.fit >= 0 ? entry.fit == 1 : prefs.b(doc.comic ? "comicFitWidth" : "docFitWidth", false);
+    }
+
+    private boolean fixedInvert() {
+        return entry.invert >= 0 ? entry.invert == 1 : !doc.comic && isNight() && prefs.b("autoInvert", true);
+    }
+
     private boolean fixedRtl() {
-        return entry != null && doc != null && (entry.dir >= 0 ? entry.dir == 1 : doc.rtl);
+        return entry.dir >= 0 ? entry.dir == 1 : doc.rtl || doc.comic && prefs.b("comicRtl", false);
     }
 
     // ---- reflowable style -------------------------------------------------------------------------
@@ -621,7 +667,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         s.insetTop = dp(4);
         s.insetBottom = dp(14);
         int t = prefs.readerTheme();
-        if (t == Prefs.THEME_AUTO) t = isNight() ? Prefs.THEME_DARK : Prefs.THEME_LIGHT;
+        if (t == Prefs.THEME_AUTO) t = prefs.appTheme() == 3 ? Prefs.THEME_BLACK : isNight() ? Prefs.THEME_DARK : Prefs.THEME_LIGHT;
         switch (t) {
             case Prefs.THEME_SEPIA:
                 s.bg = 0xfff4ecd8; s.fg = 0xff3b2f20; s.link = 0xff7a4b16; s.forceBg = true; break;
@@ -722,50 +768,60 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         ViewGroup.LayoutParams lp = panelScroll.getLayoutParams();
         lp.height = panelScroll.getMeasuredHeight() > max ? max : ViewGroup.LayoutParams.WRAP_CONTENT;
         panelScroll.setLayoutParams(lp);
-        int slide = panelScroll.getMeasuredHeight();
+        int slide = Math.min(max, panelScroll.getMeasuredHeight());
         if (!prefs.animations()) {
             panelScroll.setTranslationY(0);
         } else {
             panelScroll.setTranslationY(slide > 0 ? slide : dp(160));
-            panelScroll.animate().translationY(0).setDuration(220).start();
+            panelScroll.animate().translationY(0).setDuration(160).start();
         }
         updateBack();
     }
 
-    private void attachOpen() {
-        Intent in = getIntent();
-        Bitmap cover = null;
-        if (in.getBooleanExtra("recto.face", false)) {
-            String id = in.getStringExtra("recto.id");
-            if (id != null) {
-                cover = Covers.cached(id);
-                if (cover == null) {
-                    java.io.File f = Covers.file(this, id);
-                    if (f.isFile()) cover = BitmapFactory.decodeFile(f.getPath());
-                }
-            }
+    private long lastTurn;
+    private int lastPage = -1, lastChapter = -1;
+    private float secondsPerPage;
+    private String clock = "";
+    private final Runnable clockTick = this::refreshStatus;
+
+    private void refreshStatus() {
+        handler.removeCallbacks(clockTick);
+        clock = "";
+        if (showStatus && prefs.b("clock", false)) {
+            long now = System.currentTimeMillis();
+            clock = "   ·   " + android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(now));
+            android.os.BatteryManager battery = (android.os.BatteryManager) getSystemService(BATTERY_SERVICE);
+            int level = battery == null ? -1 : battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if (level > 0 && level <= 100) clock += "  " + level + "%";
+            handler.postDelayed(clockTick, 60000 - now % 60000);
         }
-        openCover = new OpenCover(this);
-        ((ViewGroup) root).addView(openCover, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        final Bitmap faceBmp = cover;
-        openCover.whenGone(() -> {
-            if (openCover == null) return;
-            ((ViewGroup) root).removeView(openCover);
-            openCover = null;
-        });
-        root.post(() -> {
-            if (destroyed || openCover == null) return;
-            int[] loc = new int[2];
-            root.getLocationOnScreen(loc);
-            RectF start = new RectF(
-                    in.getIntExtra("recto.l", 0) - loc[0],
-                    in.getIntExtra("recto.t", 0) - loc[1],
-                    in.getIntExtra("recto.r", 0) - loc[0],
-                    in.getIntExtra("recto.b", 0) - loc[1]);
-            openCover.show(start, in.getBooleanExtra("recto.face", false), in.getStringExtra("recto.title"),
-                    in.getIntExtra("recto.color", 0xff2f6f5e), in.getFloatExtra("recto.progress", 0f), faceBmp);
-        });
+        updateLabels();
+    }
+
+    private void setStatus(String label, int page, int count) {
+        if (!showStatus) return;
+        if (prefs.b("eta", false) && !label.isEmpty()) {
+            int chapter = flowView == null ? 0 : flowView.chapter();
+            if (page != lastPage || chapter != lastChapter || lastTurn == 0) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                float elapsed = (now - lastTurn) / 1000f;
+                int step = page - lastPage;
+                boolean forward = step == 1 || (step == 2 && pageView != null && pageView.isSpread());
+                if (lastTurn > 0 && chapter == lastChapter && forward && elapsed >= 3 && elapsed <= 300)
+                    secondsPerPage = secondsPerPage == 0 ? elapsed : .7f * secondsPerPage + .3f * elapsed;
+                lastTurn = now;
+                lastPage = page;
+                lastChapter = chapter;
+            }
+            float minutes = (secondsPerPage == 0 ? (doc.comic ? 15 : 45) : secondsPerPage) / 60;
+            int left = Math.max(0, count - page - 1);
+            if (flowView != null && flowView.book().chapters.size() > 1) {
+                label += "   ·   " + getString(R.string.chapter_eta, (int) Math.ceil(left * minutes));
+                left += flowView.laterPages();
+            } else if (pageView != null && pageView.isSpread()) left = (left + 1) / 2;
+            label += "   ·   " + getString(R.string.book_eta, (int) Math.ceil(left * minutes));
+        }
+        status.setText(label + clock);
     }
 
     private void updateLabels() {
@@ -773,7 +829,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             int p = pageView.getPage(), n = pageView.getCount(), m = pageView.getMate();
             String t = (m >= 0 ? (Math.min(p, m) + 1) + "–" + (Math.max(p, m) + 1) : String.valueOf(p + 1)) + " / " + n;
             pageLabel.setText(t);
-            status.setText(t);
+            setStatus(t, Math.max(p, m), n);
             chapterLabel.setVisibility(View.GONE);
             if (!seeking) seek.setProgress(p);
         } else if (flowView != null && flowView.book() != null) {
@@ -784,7 +840,8 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             float prog = flowView.progress();
             int pct = Math.round(prog * 100);
             pageLabel.setText(pct + "%");
-            status.setText(flowView.isLoading() ? "" : (flowView.page() + 1) + " / " + flowView.pages() + "  ·  " + pct + "%");
+            setStatus(flowView.isLoading() ? "" : (flowView.page() + 1) + " / " + flowView.pages() + "  ·  " + pct + "%",
+                    flowView.page(), flowView.pages());
             if (!seeking) seek.setProgress(Math.round(prog * 1000));
         }
     }
@@ -810,13 +867,18 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
     private void savePosition() {
         handler.removeCallbacks(saveLater);
         if (entry == null) return;
-        entry.opened = System.currentTimeMillis();
         String pos = currentPos();
         if (pos == null) return;
-        entry.pos = pos;
-        if (pageView != null && pageView.getCount() > 0) entry.progress = (pageView.getPage() + 1f) / pageView.getCount();
-        else if (flowView != null) entry.progress = flowView.progress();
-        library.put(entry);
+        float prog = entry.progress;
+        if (pageView != null && pageView.getCount() > 0)
+            prog = (Math.max(pageView.getPage(), pageView.getMate()) + 1f) / pageView.getCount();
+        else if (flowView != null) prog = flowView.progress();
+        final float p = prog;
+        library.edit(() -> {
+            entry.opened = System.currentTimeMillis();
+            entry.pos = pos;
+            entry.progress = p;
+        });
     }
 
     /** Same encoding as {@link #savePosition()}: {@code p:page:offset} or {@code c:chapter:text:fraction}. */
@@ -851,6 +913,16 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         scheduleSave();
         loadLinks(page);
         pageView.highlight(-1, null);
+    }
+
+    @Override public void onEnd() {
+        if (isFinishing() || doc == null || !doc.comic || !prefs.b("nextVolume", false)) return;
+        Library.Book next = Library.nextVolume(entry, library.all());
+        if (next == null) return;
+        savePosition();
+        startActivity(new Intent(this, ReaderActivity.class).setData(Uri.parse(next.uri))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_FORWARD_RESULT));
+        finish();
     }
 
     @Override public void onCenterTap() { showUi(!uiShown); }
@@ -919,12 +991,39 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
 
     @Override public void onActionModeStarted(ActionMode mode) {
         super.onActionModeStarted(mode);
-        if (flowView != null) flowView.setSelecting(true);
+        if (flowView == null) return;
+        flowView.setSelecting(true);
+        if (noteButton == null) {
+            noteButton = new TextView(this);
+            noteButton.setText(R.string.highlight_note);
+            Chrome.chip(this, noteButton, palette, true);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            lp.bottomMargin = dp(48) + insetBottom;
+            content.addView(noteButton, lp);
+        }
+        noteButton.setVisibility(View.VISIBLE);
+        noteButton.setOnClickListener(v -> {
+            int chapter = flowView.chapter();
+            flowView.selection(value -> {
+                if (destroyed || chapter != flowView.chapter()) return;
+                try {
+                    org.json.JSONArray selection = new org.json.JSONArray(value);
+                    int start = selection.getInt(0), end = selection.getInt(1);
+                    if (start < 0 || end <= start) return;
+                    mode.finish();
+                    saveMark("c:" + chapter + ":" + start + ":0:" + end, selection.getString(2), true);
+                } catch (org.json.JSONException ignored) {}
+            });
+        });
     }
 
     @Override public void onActionModeFinished(ActionMode mode) {
         super.onActionModeFinished(mode);
         if (flowView != null) flowView.setSelecting(false);
+        if (noteButton != null) {
+            noteButton.setVisibility(View.GONE);
+            noteButton.setOnClickListener(null);
+        }
     }
 
     // ---- navigation & keys ---------------------------------------------------------------------
@@ -1019,6 +1118,11 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         panel.addView(heading);
         if (flowView != null) {
             section(R.string.panel_text);
+            toggle(R.string.book_style, entry.style != null, local -> {
+                library.edit(() -> entry.style = local ? prefs.currentStyle() : null);
+                applyFlowStyle();
+                buildPanel();
+            });
             stepper(R.string.font_size, prefs.fontSize() + "%", d -> {
                 prefs.put("fontSize", Math.max(50, Math.min(300, prefs.fontSize() + d * 10)));
                 applyFlowStyle();
@@ -1048,17 +1152,14 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         } else if (pageView != null) {
             section(R.string.panel_layout);
             boolean comic = doc.comic;
-            int mode = entry.mode >= 0 ? entry.mode : prefs.i(comic ? "comicMode" : "docMode", comic ? MODE_PAGED : MODE_CONTINUOUS);
-            choices(R.string.layout, new int[]{R.string.pages, R.string.continuous}, mode, i -> { entry.mode = i; applyFixedOptions(); });
+            choices(R.string.layout, new int[]{R.string.pages, R.string.continuous}, fixedMode(), i -> { entry.mode = i; applyFixedOptions(); });
             choices(R.string.direction, new int[]{R.string.ltr, R.string.rtl}, fixedRtl() ? 1 : 0, i -> {
                 entry.dir = i;
                 applyFixedOptions();
                 seek.setLayoutDirection(i == 1 ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
             });
-            boolean fw = entry.fit >= 0 ? entry.fit == 1 : prefs.b(comic ? "comicFitWidth" : "docFitWidth", false);
-            choices(R.string.fit, new int[]{R.string.fit_page, R.string.fit_width}, fw ? 1 : 0, i -> { entry.fit = i; applyFixedOptions(); });
-            boolean inv = entry.invert >= 0 ? entry.invert == 1 : (!comic && isNight() && prefs.b("autoInvert", true));
-            choices(R.string.colors, new int[]{R.string.colors_normal, R.string.colors_invert}, inv ? 1 : 0, i -> { entry.invert = i; applyFixedOptions(); });
+            choices(R.string.fit, new int[]{R.string.fit_page, R.string.fit_width}, fixedWidth() ? 1 : 0, i -> { entry.fit = i; applyFixedOptions(); });
+            choices(R.string.colors, new int[]{R.string.colors_normal, R.string.colors_invert}, fixedInvert() ? 1 : 0, i -> { entry.invert = i; applyFixedOptions(); });
             TextView def = new TextView(this);
             def.setText(comic ? R.string.default_comics : R.string.default_docs);
             def.setTextSize(14);
@@ -1087,6 +1188,16 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             applyBrightness();
             return brightnessLabel();
         });
+        toggle(R.string.show_status, showStatus, on -> {
+            prefs.put(doc.comic ? "comicStatus" : "status", on);
+            showStatus = on;
+            refreshStatus();
+            buildPanel();
+        });
+        if (showStatus) {
+            toggle(R.string.show_clock, prefs.b("clock", false), on -> { prefs.put("clock", on); refreshStatus(); });
+            toggle(R.string.show_eta, prefs.b("eta", false), on -> { prefs.put("eta", on); refreshStatus(); });
+        }
         choices(R.string.rotation, new int[]{R.string.rotation_auto, R.string.rotation_portrait, R.string.rotation_landscape},
                 prefs.orientation(), i -> { prefs.put("orientation", i); applyOrientation(); });
     }
@@ -1139,10 +1250,10 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             views.add(t);
             final int idx = i;
             t.setOnClickListener(v -> {
-                for (int k = 0; k < views.size(); k++) styleChip(views.get(k), k == idx);
+                for (int k = 0; k < views.size(); k++) Chrome.chip(this, views.get(k), palette, k == idx);
                 pick.pick(idx);
             });
-            styleChip(t, i == selected);
+            Chrome.chip(this, t, palette, i == selected);
         }
         if (scrolling) {
             HorizontalScrollView scroller = new HorizontalScrollView(this);
@@ -1150,10 +1261,6 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             scroller.addView(row);
             panel.addView(scroller, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         } else panel.addView(row);
-    }
-
-    private void styleChip(TextView t, boolean on) {
-        Chrome.chip(this, t, palette, on);
     }
 
     interface Step {
@@ -1171,7 +1278,7 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         val.setText(value);
         for (TextView t : new TextView[]{minus, plus}) {
             t.setTextSize(22);
-            styleChip(t, false);
+            Chrome.chip(this, t, palette, false);
         }
         Chrome.body(this, val, palette);
         val.setTextSize(15);
@@ -1249,21 +1356,36 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         if (entry == null) return;
         final String pos = currentPos();
         if (pos == null) return;
-        final String auto = bookmarkLabel();
+        saveMark(pos, bookmarkLabel(), false);
+    }
+
+    private void saveMark(String pos, String auto, boolean note) {
+        List<Marks.Mark> existing = Marks.read(entry.marks);
+        if (existing.size() >= Marks.MAX) {
+            boolean replacing = false;
+            for (Marks.Mark mark : existing) if (pos.equals(mark.pos)) replacing = true;
+            if (!replacing) {
+                Toast.makeText(this, R.string.bookmarks_full, Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
         AlertDialog.Builder b = dialog();
         EditText input = new EditText(b.getContext());
         input.setSingleLine(true);
-        input.setHint(R.string.bookmark_name);
-        input.setText(auto);
+        input.setHint(note ? R.string.note_optional : R.string.bookmark_name);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+        if (!note) input.setText(auto);
         input.setSelection(input.getText().length());
         FrameLayout box = new FrameLayout(b.getContext());
         box.setPadding(dp(20), dp(8), dp(20), 0);
         box.addView(input);
-        AlertDialog d = b.setTitle(R.string.bookmark).setView(box)
+        if (note) b.setMessage(auto);
+        AlertDialog d = b.setTitle(note ? R.string.highlight_note : R.string.bookmark).setView(box)
                 .setPositiveButton(android.R.string.ok, (dlg, w) -> {
-                    entry.marks = Marks.write(Marks.add(Marks.read(entry.marks), pos, input.getText().toString(), auto, System.currentTimeMillis()));
-                    library.put(entry);
-                    Toast.makeText(this, R.string.bookmark_added, Toast.LENGTH_SHORT).show();
+                    String text = input.getText().toString();
+                    library.edit(() -> entry.marks = Marks.write(Marks.add(existing, pos, text, auto, System.currentTimeMillis())),
+                            getString(R.string.bookmark_added));
+                    if (flowView != null) flowView.setMarks(entry.marks);
                 })
                 .setNegativeButton(android.R.string.cancel, null).create();
         d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
@@ -1291,8 +1413,8 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             dialog().setTitle(R.string.delete_bookmark).setMessage(marks.get(pos).label)
                     .setPositiveButton(R.string.delete, (dlg, w) -> {
                         marks.remove(pos);
-                        entry.marks = Marks.write(marks);
-                        library.put(entry);
+                        library.edit(() -> entry.marks = Marks.write(marks));
+                        if (flowView != null) flowView.setMarks(entry.marks);
                         if (marks.isEmpty()) d.dismiss();
                         else {
                             adapter.clear();
@@ -1307,7 +1429,10 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
 
     private static List<String> labels(List<Marks.Mark> marks) {
         List<String> s = new ArrayList<>();
-        for (Marks.Mark m : marks) s.add(m.label == null || m.label.isEmpty() ? m.pos : m.label);
+        for (Marks.Mark m : marks) {
+            String title = m.label == null || m.label.isEmpty() ? m.pos : m.label;
+            s.add(m.pos.split(":").length == 5 ? "✎  " + title : title);
+        }
         return s;
     }
 

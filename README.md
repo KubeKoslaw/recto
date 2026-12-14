@@ -26,13 +26,26 @@ Android 7.0 and Android 16.
 
 ## Features
 
-* Paper and Atelier library themes with front covers, horizontal titles, reading progress and a
-  Continue reading card. Optionally add folders and books inside them (and their subfolders) show
-  up automatically. Opening a book grows its cover when page-turn animations are on.
+* Paper, Atelier and Black library themes. Switch between a compact list and a grid, with three
+  cover sizes. Thumbnails use embedded covers, first pages or the opening text of the book.
+  Added folders refresh when you open Recto or return from another app. Going straight back
+  from reading skips the scan. Pull down or choose **Rescan** to refresh manually. **Deep scan**
+  checks all levels beyond the usual ten. Tap a folder warning to grant access again. Tap **All**
+  to clear search and collection filters. **Recent** includes newly added books and recent reads.
 * "Open with" from any file manager, `content://` and `file://`.
 * Remembers the position in every book, including across font size changes and rotation
   (the reading position is anchored to a character, so it never drifts). Bookmarks keep
-  extra positions in the same book, with a name, and jump back to them.
+  extra positions in the same book, with a name, and jump back to them. Select text in a
+  reflowable book to highlight it and optionally add a note. Find it again under Bookmarks.
+* Long-press a book or use the selection menu to mark books read or unread. Reset progress
+  clears the saved position and keeps bookmarks. The reader can remember text settings per book.
+* Removing a book from a watched folder hides it from the shelf across scans. Choose
+  **Restore hidden books** in the shelf menu to bring it back with its progress and notes.
+* **Reading backup** exports progress, bookmarks, notes and settings to a plain JSON file.
+  Keep it private. Add the books before restoring. Files, folder permissions and custom fonts
+  stay on the original device. Ambiguous matches are skipped. Recto also keeps the previous
+  library save locally for automatic recovery. If a save fails or exceeds 32 MiB, Recto
+  warns you and keeps the last readable copy.
 * Library sort (recent, title, author, progress), filters for new, reading, finished and favorite
   books, custom collections, multi-select actions and a compact list view.
 * Edit titles and authors, choose or regenerate covers, inspect file locations and find possible
@@ -46,7 +59,10 @@ Android 7.0 and Android 16.
   page of a PDF / comic stays alone like a cover, landscape pages stay alone and manga pairs read
   right to left. Setting *Two pages*: *Large screen* (default), *Off*, or *Landscape too* (also
   phones in landscape).
-* Reading brightness can follow the system or stay at a chosen level. One custom font
+* Reading brightness can follow the system or stay at a chosen level. Settings can enable a
+  vertical brightness swipe at the left edge and opening the next numbered comic in the same
+  folder on a forward turn past the end. The reader panel controls the clock, battery, progress
+  and approximate time remaining. One custom font
   (TTF, OTF or WOFF) can be used for reflowable books; it is copied into the app and
   served only inside the page, with no file path exposed.
 * Reflowable books: Paper / Sepia / Atelier / Black themes, book, system or custom fonts, line spacing,

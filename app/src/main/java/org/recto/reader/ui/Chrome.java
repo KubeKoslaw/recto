@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -18,20 +19,13 @@ public final class Chrome {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, c.getResources().getDisplayMetrics()));
     }
 
-    public static GradientDrawable card(Context c, Palette p) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(p.surface);
-        g.setCornerRadius(dp(c, 20));
-        g.setStroke(dp(c, 1), p.outline);
-        return g;
-    }
-
     public static void chip(Context c, TextView view, Palette p, boolean selected) {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(selected ? p.accent : p.surface);
-        g.setCornerRadius(dp(c, 14));
-        g.setStroke(dp(c, 1), selected ? p.accent : p.outline);
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(Palette.alpha(selected ? p.onAccent : p.text, 36)), g, null));
+        g.setColor(selected ? p.accent : p.surfaceAlt);
+        g.setCornerRadius(dp(c, 24));
+        int inset = dp(c, 5);
+        view.setBackground(new InsetDrawable(new RippleDrawable(
+                ColorStateList.valueOf(Palette.alpha(selected ? p.onAccent : p.text, 36)), g, null), 0, inset, 0, inset));
         view.setTextColor(selected ? p.onAccent : p.text);
         view.setTypeface(Typefaces.medium(c));
         view.setGravity(Gravity.CENTER);

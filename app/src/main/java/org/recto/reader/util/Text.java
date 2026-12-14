@@ -62,8 +62,6 @@ public final class Text {
         }
     }
 
-    public static boolean isUtf8(byte[] b, int off, int len) { return strictUtf8(b, off, len) != null; }
-
     /** Decodes strictly as UTF-8; null if the bytes are not valid UTF-8. */
     public static String strictUtf8(byte[] b, int off, int len) {
         try {

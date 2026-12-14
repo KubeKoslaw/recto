@@ -39,15 +39,16 @@ public class ShelfTest {
         assertTrue(Shelf.compare(Shelf.SORT_PROGRESS, "A", null, 1, 0.2f, "B", null, 1, 0.9f) > 0);
     }
 
-    @Test public void allBooksFaceForward() {
-        assertTrue(Shelf.face("CBZ", false));
-        assertTrue(Shelf.face("cbr", false));
-        assertTrue(Shelf.face("jpg", false));
-        assertTrue(Shelf.face("EPUB", true));
-        assertTrue(Shelf.face("EPUB", false));
-        assertTrue(Shelf.face("PDF", false));
-        assertTrue(Shelf.face("MOBI", false));
-        assertTrue(Shelf.face(null, false));
-        assertEquals(Shelf.spineColor("same"), Shelf.spineColor("same"));
+    @Test public void drawingStartsOneRowBeforeTheViewport() {
+        assertEquals(0, Shelf.firstVisible(-12, 100, 3));
+        assertEquals(0, Shelf.firstVisible(199, 100, 3));
+        assertEquals(3, Shelf.firstVisible(200, 100, 3));
+        assertEquals(5, Shelf.firstVisible(650, 100, 1));
+    }
+
+    @Test public void compactListUsesBothHalvesWhenThereIsRoom() {
+        assertEquals(1, Shelf.listColumns(390, 1));
+        assertEquals(2, Shelf.listColumns(730, 1));
+        assertEquals(1, Shelf.listColumns(730, 1.5f));
     }
 }

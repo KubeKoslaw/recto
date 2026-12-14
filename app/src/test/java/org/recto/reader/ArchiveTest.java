@@ -221,4 +221,33 @@ public class ArchiveTest {
         ZipArchive z = new ZipArchive(new BytesSeekable(bo.toByteArray()));
         assertEquals("a.txt", z.entries().get(0).name);
     }
+
+    @Test(expected = java.io.IOException.class)
+    public void rarNegativePackSizeIsCorrupt() throws Exception {
+        byte[] rar = new byte[7 + 44];
+        System.arraycopy(new byte[]{'R', 'a', 'r', '!', 0x1a, 7, 0}, 0, rar, 0, 7);
+        int o = 7;
+        rar[o + 2] = 0x74;
+        rar[o + 3] = 0x00;
+        rar[o + 4] = 0x01; // flags 0x100: 64-bit pack/unp sizes
+        rar[o + 5] = 44;
+        rar[o + 25] = 0x30;
+        rar[o + 26] = 4;
+        rar[o + 35] = (byte) 0x80; // negative high 32 bits of pack size
+        System.arraycopy("a.jp".getBytes(StandardCharsets.US_ASCII), 0, rar, o + 40, 4);
+        new RarArchive(new BytesSeekable(rar));
+    }
+
+    @Test(expected = java.io.IOException.class)
+    public void rar5BadExtraRecordIsCorrupt() throws Exception {
+        byte[] rar = new byte[25];
+        System.arraycopy(new byte[]{'R', 'a', 'r', '!', 0x1a, 7, 1, 0}, 0, rar, 0, 8);
+        rar[12] = 12; // hsize
+        rar[13] = 2;  // file header
+        rar[14] = 1;  // has extra area
+        rar[15] = 2;  // extra = 2 bytes
+        rar[21] = 1;  // name length = 1
+        rar[22] = 'a';
+        new RarArchive(new BytesSeekable(rar));
+    }
 }

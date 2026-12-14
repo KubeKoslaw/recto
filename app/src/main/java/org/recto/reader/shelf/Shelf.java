@@ -9,19 +9,15 @@ public final class Shelf {
     /** A book counts as finished once this much of it has been read. */
     public static final float FINISHED = 0.98f;
 
-    private static final int[] SPINE = {0xff2f6f5e, 0xff8a4b2a, 0xff3d5a99, 0xff7b3f7a, 0xff5b6b2f, 0xff9a3b3b};
-
     private Shelf() {}
 
-    /** Every book stands cover-forward; generated artwork covers documents without a thumbnail. */
-    public static boolean face(String format, boolean comic) {
-        return true;
+    /** Round down to a row boundary, including the row just above the viewport. */
+    static int firstVisible(int top, int stride, int columns) {
+        return Math.max(0, top / stride - 1) * columns;
     }
 
-    /** Stable spine color for a book id. */
-    public static int spineColor(String id) {
-        int h = id == null ? 0 : id.hashCode();
-        return SPINE[Math.floorMod(h, SPINE.length)];
+    static int listColumns(float widthDp, float fontScale) {
+        return widthDp >= 600 * Math.max(1, fontScale) ? 2 : 1;
     }
 
     public static int sort(int value) {

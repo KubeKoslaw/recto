@@ -236,8 +236,11 @@
 
   function clearHit() {
     if (!hit) return;
-    var marks = hit;
+    removeMarks(hit);
     hit = null;
+  }
+
+  function removeMarks(marks) {
     for (var i = 0; i < marks.length; i++) {
       var mk = marks[i], p = mk.parentNode;
       if (!p) continue;
@@ -251,7 +254,7 @@
   function squash(s) { return s.replace(/[\s\u200b\ufeff]+/g, ''); }
 
   /** Marks [start, start+len) of the body text, which may span several elements. */
-  function highlight(start, len) {
+  function highlight(start, len, saved) {
     var t = texts(), end = start + len, marks = [], range = null;
     for (var i = Math.max(0, nodeAt(start)); i < t.nodes.length && t.starts[i] < end; i++) {
       var node = t.nodes[i], a = Math.max(0, start - t.starts[i]), b = Math.min(node.length, end - t.starts[i]);
@@ -261,10 +264,14 @@
       r.setEnd(node, b);
       if (!range) range = r;
       var mk = document.createElement('mark');
-      mk.style.cssText = 'background:#ffd54f!important;color:#000!important';
+      mk.style.cssText = 'color:#151700!important;background:' + (saved ? '#c1e49b' : '#ffd54f') + '!important';
       try { r.surroundContents(mk); marks.push(mk); } catch (e) {}
     }
     textChanged();
+    if (saved) {
+      for (var j = 0; j < marks.length; j++) saved.push(marks[j]);
+      return;
+    }
     hit = marks;
     return marks.length ? marks[0].getBoundingClientRect() : range ? range.getBoundingClientRect() : null;
   }
@@ -306,6 +313,26 @@
     if (rc) showRect(rc);
     anchorPos = -1;
     return 1;
+  };
+
+  var savedMarks = [];
+  R.selection = function () {
+    var s = window.getSelection();
+    if (!s || s.isCollapsed || !s.rangeCount) return null;
+    var r = s.getRangeAt(0), prefix = document.createRange();
+    prefix.selectNodeContents(body());
+    prefix.setEnd(r.startContainer, r.startOffset);
+    var start = prefix.toString().length;
+    return [start, start + r.toString().length, s.toString().slice(0, 80)];
+  };
+
+  R.notes = function (ranges) {
+    if (savedMarks.length) removeMarks(savedMarks);
+    savedMarks = [];
+    for (var i = 0; i < ranges.length; i++) {
+      var pair = ranges[i];
+      highlight(pair[0], pair[1] - pair[0], savedMarks);
+    }
   };
 
   R.next = function () {

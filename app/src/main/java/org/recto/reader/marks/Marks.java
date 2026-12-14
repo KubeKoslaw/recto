@@ -80,13 +80,6 @@ public final class Marks {
         return out;
     }
 
-    public static List<Mark> removeAt(List<Mark> marks, int index) {
-        List<Mark> out = new ArrayList<>();
-        if (marks == null) return out;
-        for (int i = 0; i < marks.size(); i++) if (i != index) out.add(marks.get(i));
-        return out;
-    }
-
     static String clean(String s) {
         if (s == null) return "";
         String t = s.trim().replace('\n', ' ').replace('\r', ' ');

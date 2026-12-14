@@ -70,7 +70,7 @@ public final class ZipArchive extends Archive {
             long expected = size - tail + eocd - cdSize;
             if (expected >= 0 && expected != cdOffset) shift = expected - cdOffset;
         }
-        if (cdSize > 64L << 20) throw new IOException("ZIP directory too large");
+        if (cdSize < 0 || cdSize > 64L << 20) throw new IOException("ZIP directory too large");
         byte[] cd = new byte[(int) cdSize];
         src.readFully(cdOffset + shift, cd, 0, cd.length);
         int p = 0;

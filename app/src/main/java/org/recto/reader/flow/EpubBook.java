@@ -167,7 +167,7 @@ public final class EpubBook extends FlowBook {
         String dir = dirOf(path);
         XmlPullParser p = Xml.parser();
         p.setInput(new ByteArrayInputStream(zip.read(zip.find(path), 8 << 20)), null);
-        int navDepth = 0, olDepth = 0;
+        int olDepth = 0;
         boolean inToc = false, done = false;
         String pendingHref = null;
         StringBuilder label = null;
@@ -175,7 +175,6 @@ public final class EpubBook extends FlowBook {
             if (t == XmlPullParser.START_TAG) {
                 String n = Xml.name(p);
                 if (n.equals("nav")) {
-                    navDepth++;
                     String type = Xml.attr(p, "type"), role = Xml.attr(p, "role");
                     if (!inToc && ((type != null && type.contains("toc")) || "doc-toc".equals(role))) inToc = true;
                 } else if (inToc && n.equals("ol")) {
@@ -190,7 +189,6 @@ public final class EpubBook extends FlowBook {
             } else if (t == XmlPullParser.END_TAG) {
                 String n = Xml.name(p);
                 if (n.equals("nav")) {
-                    navDepth--;
                     if (inToc) done = true;
                 } else if (inToc && n.equals("ol")) olDepth--;
             }
@@ -331,6 +329,13 @@ public final class EpubBook extends FlowBook {
 
     private static final Pattern IMG = Pattern.compile("<(?:img|image)\\b[^>]*?\\b(?:src|xlink:href|href)\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
 
+    static String leadingImage(String html, String dir) {
+        Matcher m = IMG.matcher(html);
+        if (!m.find() || m.group(1).startsWith("data:") || !htmlToText(html.substring(0, m.start())).trim().isEmpty())
+            return null;
+        return resolve(dir, decodeEntities(m.group(1)));
+    }
+
     static List<String> images(String html, String dir) {
         List<String> out = new ArrayList<>();
         Matcher m = IMG.matcher(html);
@@ -364,8 +369,6 @@ public final class EpubBook extends FlowBook {
         }
         return pages.isEmpty() ? null : pages;
     }
-
-    public ZipArchive archive() { return zip; }
 
     @Override public void close() throws IOException { zip.close(); }
 }

@@ -38,15 +38,7 @@ public class MarksTest {
         assertEquals("p:5:0", a.get(a.size() - 1).pos);
     }
 
-    @Test public void removeKeepsTheRest() {
-        List<Marks.Mark> a = Marks.add(null, "p:1:0.2500", "Cover", null, 5);
-        a = Marks.add(a, "p:9:0", "End", null, 6);
-        a = Marks.removeAt(a, 0);
-        assertEquals(1, a.size());
-        assertEquals("Cover", a.get(0).label);
-        assertEquals("p:1:0.2500", a.get(0).pos);
-        assertEquals(5, a.get(0).at);
+    @Test public void readNullIsEmpty() {
         assertTrue(Marks.read(null).isEmpty());
-        assertTrue(Marks.removeAt(null, 0).isEmpty());
     }
 }

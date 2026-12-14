@@ -54,7 +54,7 @@ final class Opener {
     /** An opened document: either fixed pages or a reflowable book. */
     static final class Doc {
         String id, name, title, author, format;
-        long size;
+        long size, modified;
         PageSource pages;
         FlowBook book;
         boolean comic, rtl;
@@ -85,8 +85,9 @@ final class Opener {
         Doc d = new Doc();
         d.name = info.name;
         d.size = info.size;
+        d.modified = info.modified;
         d.title = Text.baseName(info.name);
-        ParcelFileDescriptor fd = Source.openFd(c, uri, allowCopy);
+        ParcelFileDescriptor fd = Source.openFd(c, uri, allowCopy ? info : null);
         Seekable src = Source.seekable(fd);
         if (d.size < 0) d.size = src.size();
         d.id = Library.idFor(d.name, d.size);
@@ -157,20 +158,15 @@ final class Opener {
         }
     }
 
-    /**
-     * Encoded cover picture for library thumbnails without converting the whole book, or
-     * {@link #NO_QUICK_COVER} if the format needs a full open.
-     */
+    /** Read a MOBI cover without decompressing the whole book. */
     static byte[] quickCover(Context c, Uri uri) throws IOException {
-        try (Seekable src = Source.seekable(Source.openFd(c, uri, false))) {
+        try (Seekable src = Source.seekable(Source.openFd(c, uri, null))) {
             byte[] head = new byte[128];
             int n = Math.max(0, src.read(0, head, 0, head.length));
             if (MobiBook.isMobi(head, n)) return MobiBook.cover(src);
-            return NO_QUICK_COVER;
+            return null;
         }
     }
-
-    static final byte[] NO_QUICK_COVER = new byte[0];
 
     private static void finish(Doc d) {
         if (d.book != null) {

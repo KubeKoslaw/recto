@@ -5,18 +5,13 @@ import android.graphics.Typeface;
 
 /** Cached UI typefaces. Book typography is deliberately handled by FlowView instead. */
 public final class Typefaces {
-    private static Typeface display, displayItalic, body, medium;
+    private static Typeface display, body, medium;
 
     private Typefaces() {}
 
     public static synchronized Typeface display(Context c) {
         if (display == null) display = load(c, "instrument-serif.ttf", Typeface.SERIF);
         return display;
-    }
-
-    public static synchronized Typeface displayItalic(Context c) {
-        if (displayItalic == null) displayItalic = load(c, "instrument-serif-italic.ttf", Typeface.SERIF);
-        return displayItalic;
     }
 
     public static synchronized Typeface body(Context c) {

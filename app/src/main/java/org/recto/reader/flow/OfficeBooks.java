@@ -38,11 +38,6 @@ public final class OfficeBooks {
             if (!plain.isEmpty() && level <= 3) book.toc.add(new FlowBook.TocEntry(plain, level - 1, book.chapters.size(), id));
         }
 
-        void anchor(String name) {
-            ids.put(name, book.chapters.size());
-            sb.append("<a id=\"").append(Text.esc(name)).append("\"></a>");
-        }
-
         void flush() {
             if (sb.length() == 0) return;
             book.addChapter(MemBook.page(book.title, null, CSS, sb));

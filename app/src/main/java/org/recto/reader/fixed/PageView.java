@@ -45,6 +45,8 @@ public final class PageView extends View {
     public interface Listener {
         void onPageChanged(int page);
 
+        void onEnd();
+
         void onCenterTap();
 
         /** Tap on a page point (source units); return true if consumed (e.g. a link). */
@@ -97,6 +99,7 @@ public final class PageView extends View {
     /** Tiles that ran out of memory: retried after this time (uptime ms) instead of failing for good. */
     private final java.util.HashMap<Long, Long> retryAt = new java.util.HashMap<>();
     private static final long OOM_RETRY_MS = 1500;
+    private ArrayList<Job> jobs = new ArrayList<>();
     /** Tiles the current view needs (visible + prefetch); never evicted. */
     private final Set<Long> wanted = new HashSet<>();
     private long wantedBytes;
@@ -207,7 +210,7 @@ public final class PageView extends View {
         if (layoutChanged) {
             zoom = 1;
             sx = sy = 0;
-            patches.clear();
+            clearPatches();
         }
         relayout(page, off);
     }
@@ -272,15 +275,18 @@ public final class PageView extends View {
                 recycle(t.bmp);
             }
         }
+        clearPatches();
+    }
+
+    private void clearPatches() {
         for (Tile t : patches) recycle(t.bmp);
         patches.clear();
     }
 
     private void clearCache() {
         for (Tile t : cache.values()) recycle(t.bmp);
-        for (Tile t : patches) recycle(t.bmp);
+        clearPatches();
         cache.clear();
-        patches.clear();
         failed.clear();
         retryAt.clear();
         cacheBytes = 0;
@@ -304,7 +310,7 @@ public final class PageView extends View {
         if (continuous) return; // two pages only apply to paged mode
         zoom = 1;
         sx = sy = 0;
-        patches.clear();
+        clearPatches();
         relayout(cur, 0);
         if (listener != null && count > 0) listener.onPageChanged(cur);
     }
@@ -452,19 +458,40 @@ public final class PageView extends View {
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+        scroller.forceFinished(true);
+        finishAnim();
         int page = cur;
         float off = vw == 0 ? pendingOffset : pageOffset();
+        boolean anchor = count > 0 && vw > 0 && vh > 0 && w > 0 && h > 0 && (zoom > 1 || maxSy() > 0);
+        float x = 0, y = 0;
+        if (anchor) {
+            if (continuous) contRect(page, tmp);
+            else {
+                pagedRect(page, zoom, sx, sy, 0, tmp);
+                if (getMate() >= 0 && (rtl ? tmp.left > vw / 2f : tmp.right < vw / 2f)) {
+                    page = getMate();
+                    pagedRect(page, zoom, sx, sy, 0, tmp);
+                }
+            }
+            x = (vw / 2f - tmp.left) / tmp.width();
+            y = (vh / 2f - tmp.top) / tmp.height();
+        }
         vw = w;
         vh = h;
         boolean two = Spread.twoPages(spreadMode, w, h, density);
-        if (two != spread && !continuous) { // folded / unfolded: start the new layout unzoomed
-            zoom = 1;
-            sx = sy = 0;
-        }
         boolean toggled = two != spread;
         spread = two;
-        patches.clear();
+        clearPatches();
         relayout(page, off);
+        if (anchor) {
+            if (continuous) contRect(page, tmp);
+            else pagedRect(page, zoom, sx, sy, 0, tmp);
+            sx += tmp.left + x * tmp.width() - w / 2f;
+            sy += tmp.top + y * tmp.height() - h / 2f;
+            clampScroll();
+            if (continuous) updateCurrent();
+            schedule();
+        }
         if (toggled && listener != null && count > 0) listener.onPageChanged(cur);
     }
 
@@ -488,7 +515,7 @@ public final class PageView extends View {
         sy = atEnd ? Float.MAX_VALUE : 0;
         clampScroll();
         dragX = 0;
-        patches.clear();
+        clearPatches();
         if (changed && listener != null) listener.onPageChanged(cur);
         invalidate();
         schedule();
@@ -504,6 +531,10 @@ public final class PageView extends View {
         finishAnim();
         scroller.forceFinished(true);
         if (continuous) {
+            if (dir > 0 && sy >= maxSy() - 1 && listener != null) {
+                listener.onEnd();
+                return;
+            }
             float target = Math.max(0, Math.min(maxSy(), sy + dir * vh * 0.9f));
             animateScroll(target);
             return;
@@ -518,7 +549,10 @@ public final class PageView extends View {
             return;
         }
         int target = dir > 0 ? nextUnit(cur) : prevUnit(cur);
-        if (target < 0) return;
+        if (target < 0) {
+            if (dir > 0 && listener != null) listener.onEnd();
+            return;
+        }
         // In RTL the next page comes from the left, i.e. content slides right.
         float to = (dir > 0) != rtl ? -vw : vw;
         if (!animate) {
@@ -651,7 +685,7 @@ public final class PageView extends View {
         anim.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator a) {
                 anim = null;
-                if (zoom <= 1.01f) patches.clear();
+                if (zoom <= 1.01f) clearPatches();
                 afterMotion();
             }
         });
@@ -674,6 +708,11 @@ public final class PageView extends View {
     // ---- touch ----------------------------------------------------------------------------------
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        // GestureDetector calls onDoubleTap before onDown. Stop only the previous animation.
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && anim != null) {
+            if (dragX != 0) finishAnim();
+            else anim.cancel();
+        }
         scaler.onTouchEvent(e);
         gestures.onTouchEvent(e);
         int a = e.getActionMasked();
@@ -689,6 +728,7 @@ public final class PageView extends View {
             if (up && (dragX < -th || (flingVx < -600 * density && dragX < 0))) dir = 1;
             else if (up && (dragX > th || (flingVx > 600 * density && dragX > 0))) dir = -1;
             int target = dir == 0 ? -1 : (dir > 0) != rtl ? nextUnit(cur) : prevUnit(cur);
+            if (dir != 0 && (dir > 0) != rtl && target < 0 && listener != null) listener.onEnd();
             boolean back = target >= 0 && target < cur;
             if (!animate) {
                 dragX = 0;
@@ -708,11 +748,6 @@ public final class PageView extends View {
 
     private final class Gestures extends GestureDetector.SimpleOnGestureListener {
         @Override public boolean onDown(MotionEvent e) {
-            if (anim != null && dragX != 0) finishAnim();
-            else if (anim != null) {
-                anim.cancel();
-                anim = null;
-            }
             scroller.forceFinished(true);
             setIdle(false);
             flingVx = 0;
@@ -841,7 +876,7 @@ public final class PageView extends View {
 
         @Override public void onScaleEnd(ScaleGestureDetector d) {
             scaling = false;
-            if (zoom <= 1.01f) patches.clear();
+            if (zoom <= 1.01f) clearPatches();
             afterMotion();
         }
     }
@@ -930,32 +965,26 @@ public final class PageView extends View {
         return h <= BAND * 2 ? 1 : (h + BAND - 1) / BAND;
     }
 
-    private Rect bandRect(int i, float bs, int band, int n) {
-        int w = Math.max(1, Math.round(pw[i] * bs)), h = Math.max(1, Math.round(ph[i] * bs));
-        if (n == 1) return new Rect(0, 0, w, h);
-        return new Rect(0, band * BAND, w, Math.min(h, (band + 1) * BAND));
-    }
-
     private void addBase(List<Job> jobs, int i, float winTop, float winBottom, float pageTop, float pageScreenScale, boolean visible) {
         if (i < 0 || i >= count) return;
         float bs = baseScale(i);
         int n = bands(i, bs);
+        int w = Math.max(1, Math.round(pw[i] * bs)), h = Math.max(1, Math.round(ph[i] * bs));
+        float k = pageScreenScale / bs;
         for (int b = 0; b < n; b++) {
-            Rect r = bandRect(i, bs, b, n);
-            float k = pageScreenScale / bs;
-            float t = pageTop + r.top * k, btm = pageTop + r.bottom * k;
-            if (btm < winTop || t > winBottom) continue;
-            // Prefetch only what fits in the memory budget, so eviction never fights rendering.
-            long est = (long) r.width() * r.height() * (lowMem && src.isImages() ? 2 : 4);
+            int top = b * BAND, bottom = n == 1 ? h : Math.min(h, top + BAND);
+            if (pageTop + bottom * k < winTop || pageTop + top * k > winBottom) continue;
+            Long key = key(i, b);
+            if (wanted.contains(key)) continue;
+            long est = (long) w * (bottom - top) * (lowMem && src.isImages() ? 2 : 4);
             if (!visible && wantedBytes + est > cacheLimit) return;
-            long key = key(i, b);
             wanted.add(key);
             wantedBytes += est;
             Tile have = cache.get(key);
             if ((have != null && Math.abs(have.scale - bs) < bs * 0.002f) || inflight.contains(key) || failed.contains(key)) continue;
             Long retry = retryAt.get(key);
             if (retry != null && android.os.SystemClock.uptimeMillis() < retry) continue;
-            jobs.add(new Job(Job.BASE, i, 0, bs, r, key));
+            jobs.add(new Job(Job.BASE, i, 0, bs, new Rect(0, top, w, bottom), key));
         }
     }
 
@@ -974,7 +1003,7 @@ public final class PageView extends View {
 
     private void schedule() {
         if (worker == null || count == 0 || vw == 0) return;
-        ArrayList<Job> jobs = new ArrayList<>();
+        jobs.clear();
         wanted.clear();
         wantedBytes = 0;
         if (continuous) {
@@ -997,24 +1026,25 @@ public final class PageView extends View {
                 addBase(jobs, first - 1, -vh, vh * 2f, tmp.top, tmp.width() / pw[first - 1], false);
             }
         } else {
-            int m = mateOf(cur);
-            int[] shown = m < 0 ? new int[]{cur} : new int[]{cur, m};
-            for (int i : shown) {
+            int last = Math.max(cur, mateOf(cur));
+            for (int i = cur; i <= last; i++) {
                 pagedRect(i, zoom, sx, sy, 0, tmp);
                 addBase(jobs, i, 0, vh, tmp.top, tmp.width() / pw[i], true);
             }
-            for (int i : shown) {
+            for (int i = cur; i <= last; i++) {
                 pagedRect(i, zoom, sx, sy, 0, tmp);
-                addBase(jobs, i, -vh * 0.5f, vh * 1.5f, tmp.top, tmp.width() / pw[i], false);
                 addPatch(jobs, i, tmp);
             }
-            int next = nextUnit(cur), prev = prevUnit(cur);
-            int[] around = {next, prev, next >= 0 ? nextUnit(next) : -1};
-            for (int k = 0; k < around.length; k++) {
-                int n = around[k];
+            for (int i = cur; i <= last; i++) {
+                pagedRect(i, zoom, sx, sy, 0, tmp);
+                addBase(jobs, i, -vh * 0.5f, vh * 1.5f, tmp.top, tmp.width() / pw[i], false);
+            }
+            int next = nextUnit(cur);
+            for (int k = 0; k < 3; k++) {
+                int n = k == 0 ? next : k == 1 ? prevUnit(cur) : next >= 0 ? nextUnit(next) : -1;
                 if (n < 0) continue;
-                int nm = mateOf(n);
-                for (int i : nm < 0 ? new int[]{n} : new int[]{n, nm}) {
+                int lastNeighbor = Math.max(n, mateOf(n));
+                for (int i = n; i <= lastNeighbor; i++) {
                     float h = ph[i] * baseScale(i);
                     float t = k == 1 && fitWidth ? Math.min(0, vh - h) : Math.max(0, (vh - h) / 2);
                     addBase(jobs, i, 0, vh, t, baseScale(i), false);
@@ -1033,7 +1063,7 @@ public final class PageView extends View {
             while (to < count && to < from + 16 && !known[to]) to++;
             jobs.add(new Job(Job.SIZES, from, to, 0, null, -1L));
         }
-        worker.post(jobs);
+        jobs = worker.post(jobs);
     }
 
     private void deliver(Job j, Bitmap b, float[] sizes, boolean error, boolean oom) {
@@ -1120,10 +1150,12 @@ public final class PageView extends View {
 
         Worker() { super("page-render"); }
 
-        void post(ArrayList<Job> jobs) {
+        ArrayList<Job> post(ArrayList<Job> jobs) {
             synchronized (lock) {
+                ArrayList<Job> previous = queue;
                 queue = jobs;
                 lock.notifyAll();
+                return previous;
             }
         }
 

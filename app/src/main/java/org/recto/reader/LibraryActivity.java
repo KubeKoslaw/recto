@@ -12,11 +12,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
-import android.graphics.Rect;
+import android.view.MotionEvent;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.format.Formatter;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -27,7 +26,6 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -51,8 +49,13 @@ import java.util.concurrent.Executors;
 
 /** Home screen: recently read books, books found in chosen folders, open-file button. */
 public final class LibraryActivity extends Activity {
-    private static final int REQ_OPEN = 1, REQ_FOLDER = 2, REQ_COVER = 3;
-    private static boolean scannedThisRun;
+    private static final int REQ_OPEN = 1, REQ_FOLDER = 2, REQ_COVER = 3, REQ_EXPORT = 4, REQ_IMPORT = 5, REQ_READER = 6;
+    private static final int[] SORTS = {R.string.sort_recent, R.string.sort_title, R.string.sort_author, R.string.sort_progress};
+    private enum Scan { AUTO, RESCAN, DEEP }
+    private Scan pendingScan;
+    private boolean readerReturned;
+    private String dismissedFolders;
+    private boolean firstScan = true;
 
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
     private Prefs prefs;
@@ -63,7 +66,6 @@ public final class LibraryActivity extends Activity {
     private TextView empty, emptyTitle, librarySummary;
     private TextView continueTitle, continueAuthor, continuePercent;
     private ImageView continueCover;
-    private ProgressBar continueProgress;
     private View continueCard;
     private Library.Book continueBook;
     private String continueId, coverBookId;
@@ -72,18 +74,19 @@ public final class LibraryActivity extends Activity {
     private final List<Library.Book> shown = new ArrayList<>();
     private final Set<String> selected = new HashSet<>();
     private boolean selectionMode;
-    private Rect menuBounds;
+    private boolean pulling, refreshing;
+    private float pullX, pullY;
     private int themeApplied;
 
     @Override protected void onCreate(Bundle state) {
         prefs = new Prefs(this);
         themeApplied = prefs.appTheme();
         if (themeApplied == 1) setTheme(R.style.AppTheme_Light);
-        else if (themeApplied == 2) setTheme(R.style.AppTheme_Dark);
+        else if (themeApplied >= 2) setTheme(R.style.AppTheme_Dark);
         super.onCreate(state);
         library = Library.get(this);
         setContentView(R.layout.activity_library);
-        palette = new Palette(isNight());
+        palette = new Palette(isNight(), themeApplied == 3);
         edgeToEdge();
         scroller = findViewById(R.id.scroller);
         board = findViewById(R.id.board);
@@ -95,14 +98,15 @@ public final class LibraryActivity extends Activity {
         continueAuthor = findViewById(R.id.continueAuthor);
         continuePercent = findViewById(R.id.continuePercent);
         continueCover = findViewById(R.id.continueCover);
-        continueProgress = findViewById(R.id.continueProgress);
+        findViewById(R.id.sort).setOnClickListener(this::sortMenu);
         query = findViewById(R.id.query);
         styleLibrary();
         board.setPick(new ShelfBoard.Pick() {
-            @Override public void open(int index, Rect screen) { openBook(shown.get(index), screen); }
+            @Override public void restoreTop(int y) { scroller.scrollTo(0, board.getTop() + y); }
 
-            @Override public void menu(int index, Rect screen) {
-                menuBounds = screen;
+            @Override public void open(int index) { openBook(shown.get(index)); }
+
+            @Override public void menu(int index) {
                 bookMenu(shown.get(index));
             }
 
@@ -110,13 +114,13 @@ public final class LibraryActivity extends Activity {
                 if (index < 0 || index >= shown.size()) return;
                 Library.Book b = shown.get(index);
                 if (!id.equals(b.id)) return;
-                Bitmap cached = Covers.cached(id);
+                Bitmap cached = Covers.cached(b.coverKey());
                 if (cached != null) {
                     board.setCover(id, cached);
                     return;
                 }
                 Covers.load(LibraryActivity.this, b, (loadedId, loaded) -> runOnUiThread(() -> {
-                    if (!isDestroyed()) board.setCover(loadedId, loaded);
+                    if (!isDestroyed() && loadedId.equals(b.coverKey())) board.setCover(id, loaded);
                 }));
             }
 
@@ -128,11 +132,15 @@ public final class LibraryActivity extends Activity {
         findViewById(R.id.open).setOnClickListener(v -> {
             if (selectionMode) exitSelection(); else addMenu(v);
         });
-        findViewById(R.id.emptyAction).setOnClickListener(this::addMenu);
+        findViewById(R.id.emptyAction).setOnClickListener(v -> pickFile());
+        findViewById(R.id.emptyFolder).setOnClickListener(v -> pickFolder());
+        findViewById(R.id.layoutToggle).setOnClickListener(v -> {
+            prefs.put("compactLibrary", !prefs.b("compactLibrary", true));
+            updateLayout();
+        });
         findViewById(R.id.menu).setOnClickListener(this::menu);
         findViewById(R.id.filter).setOnClickListener(v -> toggleFilter());
         continueCard.setOnClickListener(v -> openContinue());
-        findViewById(R.id.continueOpen).setOnClickListener(v -> openContinue());
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
 
@@ -141,10 +149,6 @@ public final class LibraryActivity extends Activity {
             @Override public void afterTextChanged(Editable s) { filter(); }
         });
         buildShelf();
-        if (!scannedThisRun && !folders().isEmpty()) {
-            scannedThisRun = true;
-            scan();
-        }
     }
 
     @Override protected void onResume() {
@@ -154,6 +158,10 @@ public final class LibraryActivity extends Activity {
             return;
         }
         reload();
+        Scan request = pendingScan;
+        pendingScan = null;
+        if (!readerReturned || request != null) scan(request == null ? Scan.AUTO : request);
+        readerReturned = false;
     }
 
     @Override protected void onDestroy() {
@@ -176,7 +184,6 @@ public final class LibraryActivity extends Activity {
             if (Build.VERSION.SDK_INT < 23) getWindow().setStatusBarColor(0x55000000);
             if (Build.VERSION.SDK_INT < 26) getWindow().setNavigationBarColor(0x55000000);
         }
-        View fab = findViewById(R.id.open);
         root.setOnApplyWindowInsetsListener((v, ins) -> {
             int t, b, l, r;
             if (Build.VERSION.SDK_INT >= 30) {
@@ -188,62 +195,79 @@ public final class LibraryActivity extends Activity {
                 l = ins.getSystemWindowInsetLeft(); r = ins.getSystemWindowInsetRight();
             }
             v.setPadding(l, t, r, 0);
-            scroller.setPadding(0, 0, 0, b + dp(96));
-            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) fab.getLayoutParams();
-            lp.bottomMargin = b + dp(20);
-            fab.setLayoutParams(lp);
+            scroller.setPadding(0, 0, 0, b + dp(8));
             return ins;
         });
     }
 
     private boolean isNight() {
         int t = prefs.appTheme();
-        if (t != 0) return t == 2;
+        if (t != 0) return t >= 2;
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    private int dp(float v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
+    private int dp(float v) { return Chrome.dp(this, v); }
 
     private void styleLibrary() {
         findViewById(R.id.root).setBackgroundColor(palette.background);
-        scroller.setBackgroundColor(palette.background);
         TextView title = findViewById(R.id.libraryTitle);
-        title.setTypeface(Typefaces.display(this));
-        title.setTextColor(palette.accent);
-        TextView heading = findViewById(R.id.libraryHeading);
-        heading.setTypeface(Typefaces.display(this));
-        heading.setTextColor(palette.text);
+        title.setTypeface(Typefaces.medium(this));
+        title.setTextColor(palette.text);
+        TextView sort = findViewById(R.id.sort);
+        sort.setTypeface(Typefaces.medium(this));
+        sort.setTextColor(palette.text);
         Chrome.muted(this, findViewById(R.id.librarySubtitle), palette);
         Chrome.muted(this, librarySummary, palette);
         Chrome.icon(this, findViewById(R.id.filter), palette);
         Chrome.icon(this, findViewById(R.id.menu), palette);
+        Chrome.icon(this, findViewById(R.id.layoutToggle), palette);
+        board.setNight(palette.night);
+        updateLayout();
         ImageButton add = findViewById(R.id.open);
-        add.setImageTintList(ColorStateList.valueOf(palette.onAccent));
-        add.setBackground(Chrome.rounded(this, palette.accent, 30));
+        Chrome.icon(this, add, palette);
+        add.setImageTintList(ColorStateList.valueOf(palette.accent));
         query.setTypeface(Typefaces.body(this));
         query.setTextColor(palette.text);
         query.setHintTextColor(palette.muted);
         query.setBackground(Chrome.rounded(this, palette.surfaceAlt, 14));
         query.setPadding(dp(16), dp(8), dp(16), dp(8));
 
-        continueCard.setBackground(Chrome.card(this, palette));
-        continueTitle.setTypeface(Typefaces.display(this));
+        View warning = findViewById(R.id.folderWarning);
+        warning.setBackground(Chrome.rounded(this, palette.accentSoft, 10));
+        TextView access = findViewById(R.id.folderAccess);
+        Chrome.body(this, access, palette);
+        access.setOnClickListener(v -> pickFolder());
+        ImageButton dismiss = findViewById(R.id.dismissWarning);
+        Chrome.icon(this, dismiss, palette);
+        dismiss.setOnClickListener(v -> {
+            dismissedFolders = (String) warning.getTag();
+            warning.setVisibility(View.GONE);
+        });
+
+        continueCard.setBackground(Chrome.rounded(this, palette.accentSoft, 12));
+        continueTitle.setTypeface(Typefaces.medium(this));
         continueTitle.setTextColor(palette.text);
         Chrome.muted(this, continueAuthor, palette);
-        Chrome.muted(this, continuePercent, palette);
+        continuePercent.setTypeface(Typefaces.medium(this));
+        continuePercent.setTextColor(palette.accent);
         TextView eyebrow = findViewById(R.id.continueEyebrow);
         eyebrow.setTypeface(Typefaces.medium(this));
         eyebrow.setTextColor(palette.accent);
-        Chrome.chip(this, findViewById(R.id.continueOpen), palette, true);
-        continueCover.setBackground(Chrome.rounded(this, palette.accentSoft, 8));
-        continueCover.setClipToOutline(true);
-        continueProgress.setProgressTintList(ColorStateList.valueOf(palette.accent));
-        continueProgress.setProgressBackgroundTintList(ColorStateList.valueOf(palette.outline));
 
-        emptyTitle.setTypeface(Typefaces.display(this));
+        emptyTitle.setTypeface(Typefaces.medium(this));
         emptyTitle.setTextColor(palette.text);
         Chrome.muted(this, empty, palette);
         Chrome.chip(this, findViewById(R.id.emptyAction), palette, true);
+        Chrome.chip(this, findViewById(R.id.emptyFolder), palette, false);
+    }
+
+    private void updateLayout() {
+        boolean compact = prefs.b("compactLibrary", true);
+        board.setCompact(compact);
+        board.setSizeStep(prefs.i("coverSize", 1) - 1);
+        ImageButton toggle = findViewById(R.id.layoutToggle);
+        toggle.setImageResource(compact ? R.drawable.ic_grid : R.drawable.ic_toc);
+        toggle.setContentDescription(getString(compact ? R.string.grid_view : R.string.compact_view));
     }
 
     private AlertDialog.Builder dialog() {
@@ -255,36 +279,37 @@ public final class LibraryActivity extends Activity {
     private void reload() {
         all = library.all();
         updateContinue();
+        int sort = Shelf.sort(prefs.shelfSort());
+        if (sort != Shelf.SORT_RECENT) {
+            java.util.Collections.sort(all, (a, b) -> Shelf.compare(sort, a.title, a.author, a.opened, a.progress,
+                    b.title, b.author, b.opened, b.progress));
+        }
+        TextView sorting = findViewById(R.id.sort);
+        sorting.setText(SORTS[sort]);
+        sorting.setContentDescription(getString(R.string.sort_by, sorting.getText()));
         filter();
     }
 
     private void updateContinue() {
         continueBook = null;
         for (Library.Book b : all) {
-            if (b.opened > 0 && b.uri != null && b.progress < Shelf.FINISHED) {
+            if (b.opened > 0 && b.uri != null && b.progress < Shelf.FINISHED
+                    && (continueBook == null || b.opened > continueBook.opened))
                 continueBook = b;
-                break;
-            }
         }
         if (continueBook == null) {
             continueId = null;
-            continueCard.setVisibility(View.GONE);
             return;
         }
-        continueCard.setVisibility(View.VISIBLE);
-        continueId = continueBook.id;
+        continueId = continueBook.coverKey();
         continueTitle.setText(continueBook.title == null ? "?" : continueBook.title);
         String author = continueBook.author == null || continueBook.author.isEmpty() ? continueBook.format : continueBook.author;
         continueAuthor.setText(author == null || author.isEmpty() ? getString(R.string.unknown_author) : author);
         int percent = Math.round(Math.max(0, Math.min(1, continueBook.progress)) * 100);
         continuePercent.setText(percent + "%");
-        continueProgress.setProgress(percent * 10);
-        continueProgress.setContentDescription(getString(R.string.reading_progress, percent));
-        continueCover.setScaleType(ImageView.ScaleType.CENTER);
-        continueCover.setPadding(dp(14), dp(20), dp(14), dp(20));
-        continueCover.setColorFilter(palette.accent);
-        continueCover.setImageResource(R.drawable.ic_book);
-        Bitmap cover = Covers.cached(continueBook.id);
+        continuePercent.setContentDescription(getString(R.string.reading_progress, percent));
+        continueCover.setVisibility(View.GONE);
+        Bitmap cover = Covers.cached(continueId);
         if (cover != null) showContinueCover(cover);
         else Covers.load(this, continueBook, (id, loaded) -> runOnUiThread(() -> {
             if (!isDestroyed() && id.equals(continueId) && loaded != null) showContinueCover(loaded);
@@ -292,15 +317,13 @@ public final class LibraryActivity extends Activity {
     }
 
     private void showContinueCover(Bitmap cover) {
-        continueCover.setPadding(0, 0, 0, 0);
-        continueCover.clearColorFilter();
-        continueCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        continueCover.setVisibility(View.VISIBLE);
         continueCover.setImageBitmap(cover);
     }
 
     private void openContinue() {
         if (continueBook != null && continueBook.uri != null)
-            startReader(Uri.parse(continueBook.uri), continueBook, null);
+            openBook(continueBook);
     }
 
     private void filter() {
@@ -314,30 +337,24 @@ public final class LibraryActivity extends Activity {
             if (q.isEmpty() || (b.title != null && b.title.toLowerCase(Locale.getDefault()).contains(q))
                     || (b.author != null && b.author.toLowerCase(Locale.getDefault()).contains(q))) shown.add(b);
         }
-        final int sort = Shelf.sort(prefs.shelfSort());
-        java.util.Collections.sort(shown, (a, b) -> Shelf.compare(sort, a.title, a.author, a.opened, a.progress,
-                b.title, b.author, b.opened, b.progress));
-        List<ShelfBoard.Slot> slots = new ArrayList<>();
+        List<ShelfBoard.Slot> slots = new ArrayList<>(shown.size());
         for (Library.Book b : shown) {
             String author = b.author == null || b.author.isEmpty() ? b.format : b.author;
-            ShelfBoard.Slot slot = new ShelfBoard.Slot(b.id, b.title, author == null ? "" : author, true,
-                    b.opened > 0 ? b.progress : 0f, Shelf.spineColor(b.id));
-            slot.cover = Covers.cached(b.id);
-            slots.add(slot);
+            slots.add(new ShelfBoard.Slot(b.id, b.title, author, b.opened > 0 ? b.progress : 0f));
         }
-        board.setNight(isNight());
         board.setMotion(prefs.animations());
-        board.setCompact(prefs.b("compactLibrary", false));
         board.setSlots(slots);
         board.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
-        int count = shown.size();
-        librarySummary.setText(getResources().getQuantityString(R.plurals.books_count, count, count));
         boolean noBooks = all.isEmpty();
         if (shown.isEmpty() && !noBooks) empty.setText(R.string.shelf_empty);
         else empty.setText(R.string.empty);
         empty.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
         emptyTitle.setVisibility(noBooks ? View.VISIBLE : View.GONE);
-        findViewById(R.id.emptyAction).setVisibility(noBooks ? View.VISIBLE : View.GONE);
+        findViewById(R.id.emptyActions).setVisibility(noBooks ? View.VISIBLE : View.GONE);
+        findViewById(R.id.shelfHeader).setVisibility(noBooks ? View.GONE : View.VISIBLE);
+        findViewById(R.id.shelf).setVisibility(noBooks ? View.GONE : View.VISIBLE);
+        findViewById(R.id.open).setVisibility(noBooks ? View.GONE : View.VISIBLE);
+        findViewById(R.id.filter).setVisibility(noBooks && query.getVisibility() != View.VISIBLE ? View.GONE : View.VISIBLE);
         updateSelectionHeader();
     }
 
@@ -345,6 +362,7 @@ public final class LibraryActivity extends Activity {
         LinearLayout row = findViewById(R.id.shelfRow);
         row.removeAllViews();
         int filter = Shelf.filter(prefs.shelfFilter());
+        if (filter == Shelf.FILTER_ALL && !prefs.s("shelfCollection", "").isEmpty()) filter = -1;
         int[] filterLabels = {R.string.shelf_all, R.string.shelf_new, R.string.shelf_reading, R.string.shelf_finished, R.string.favorites};
         for (int i = 0; i < filterLabels.length; i++) shelfChip(row, filterLabels[i], i == filter, "shelfFilter", i);
         for (String name : collections()) collectionChip(row, name);
@@ -357,10 +375,15 @@ public final class LibraryActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.setMarginEnd(dp(8));
         row.addView(t, lp);
-        chip(t, on);
+        Chrome.chip(this, t, palette, on);
         t.setOnClickListener(v -> {
             exitSelection();
             prefs.put(key, value);
+            if (value == Shelf.FILTER_ALL) {
+                prefs.put("shelfCollection", "");
+                if (query.getVisibility() == View.VISIBLE) toggleFilter();
+                scroller.scrollTo(0, 0);
+            }
             buildShelf();
             filter();
         });
@@ -373,7 +396,7 @@ public final class LibraryActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.setMarginEnd(dp(8));
         row.addView(t, lp);
-        chip(t, name.equals(prefs.s("shelfCollection", "")));
+        Chrome.chip(this, t, palette, name.equals(prefs.s("shelfCollection", "")));
         t.setOnClickListener(v -> {
             exitSelection();
             String active = prefs.s("shelfCollection", "");
@@ -384,33 +407,30 @@ public final class LibraryActivity extends Activity {
     }
 
     private void updateSelectionHeader() {
-        TextView heading = findViewById(R.id.libraryHeading);
         TextView subtitle = findViewById(R.id.librarySubtitle);
-        if (selectionMode) {
-            int count = selected.size();
-            heading.setText(getResources().getQuantityString(R.plurals.selected_count, count, count));
-            subtitle.setText(R.string.selection_hint);
-            findViewById(R.id.open).setContentDescription(getString(R.string.cancel_selection));
-        } else {
-            heading.setText(R.string.library_heading);
-            subtitle.setText(R.string.library_tagline);
-            findViewById(R.id.open).setContentDescription(getString(R.string.add_books));
-        }
+        int count = selectionMode ? selected.size() : shown.size();
+        librarySummary.setText(getResources().getQuantityString(
+                selectionMode ? R.plurals.selected_count : R.plurals.books_count, count, count));
+        findViewById(R.id.open).setContentDescription(getString(selectionMode ? R.string.cancel_selection : R.string.add_books));
+        subtitle.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
+        continueCard.setVisibility(continueBook != null && !selectionMode && query.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE);
+        findViewById(R.id.open).setRotation(selectionMode ? 45 : 0);
         board.setSelection(selected, selectionMode);
     }
 
     private void toggleFilter() {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (query.getVisibility() == View.VISIBLE) {
-            query.setText("");
             query.setVisibility(View.GONE);
+            query.setText("");
             if (imm != null) imm.hideSoftInputFromWindow(query.getWindowToken(), 0);
         } else {
             query.setVisibility(View.VISIBLE);
             query.requestFocus();
             if (imm != null) imm.showSoftInput(query, InputMethodManager.SHOW_IMPLICIT);
+            scroller.scrollTo(0, 0);
+            updateSelectionHeader();
         }
-        filter();
     }
 
     // ---- opening ----------------------------------------------------------------------------------
@@ -448,8 +468,16 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
+        if (req == REQ_READER) {
+            readerReturned = result == RESULT_OK;
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (req == REQ_EXPORT || req == REQ_IMPORT) {
+            transferBackup(uri, req == REQ_EXPORT);
+            return;
+        }
         if (req == REQ_COVER) {
             storeCustomCover(uri);
             return;
@@ -463,38 +491,17 @@ public final class LibraryActivity extends Activity {
             Set<String> f = folders();
             f.add(uri.toString());
             prefs.put("folders", join(f));
-            scan();
+            pendingScan = Scan.RESCAN;
         }
     }
 
-    private void openBook(Library.Book b) { openBook(b, menuBounds); }
-
-    private void openBook(Library.Book b, Rect bounds) {
-        if (b.uri == null) return;
-        startReader(Uri.parse(b.uri), b, bounds);
+    private void openBook(Library.Book b) {
+        if (b.uri != null) startReader(Uri.parse(b.uri));
     }
 
-    private void startReader(Uri uri) { startReader(uri, null, null); }
-
-    private void startReader(Uri uri, Library.Book b, Rect bounds) {
-        Intent i = new Intent(this, ReaderActivity.class);
-        i.setData(uri);
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if (prefs.animations() && b != null && bounds != null && bounds.width() > 0) {
-            i.putExtra("recto.l", bounds.left);
-            i.putExtra("recto.t", bounds.top);
-            i.putExtra("recto.r", bounds.right);
-            i.putExtra("recto.b", bounds.bottom);
-            i.putExtra("recto.face", Shelf.face(b.format, b.comic));
-            i.putExtra("recto.title", b.title == null ? "" : b.title);
-            i.putExtra("recto.color", Shelf.spineColor(b.id));
-            i.putExtra("recto.progress", b.opened > 0 ? b.progress : 0f);
-            i.putExtra("recto.id", b.id);
-            startActivity(i);
-            overridePendingTransition(0, 0);
-        } else {
-            startActivity(i);
-        }
+    private void startReader(Uri uri) {
+        startActivityForResult(new Intent(this, ReaderActivity.class).setData(uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), REQ_READER);
     }
 
     private void bookMenu(Library.Book b) {
@@ -502,12 +509,10 @@ public final class LibraryActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(20), dp(24), dp(4));
         ImageView cover = new ImageView(this);
-        cover.setBackground(Chrome.rounded(this, palette.accentSoft, 8));
-        cover.setClipToOutline(true);
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        Bitmap bitmap = Shelf.face(b.format, b.comic) ? Covers.cached(b.id) : null;
+        cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        Bitmap bitmap = Covers.cached(b.coverKey());
         if (bitmap != null) cover.setImageBitmap(bitmap);
-        else cover.setImageResource(R.drawable.ic_book);
+        else cover.setVisibility(View.GONE);
         LinearLayout.LayoutParams coverParams = new LinearLayout.LayoutParams(dp(96), dp(144));
         coverParams.gravity = Gravity.CENTER_HORIZONTAL;
         coverParams.bottomMargin = dp(20);
@@ -590,19 +595,26 @@ public final class LibraryActivity extends Activity {
         metadataActions.addView(coverButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(metadataActions);
 
-        AlertDialog bookDialog = dialog().setView(box)
-                .setPositiveButton(R.string.open, (d, w) -> openBook(b, null))
+        TextView state = new TextView(this);
+        state.setText(R.string.reading_state);
+        Chrome.chip(this, state, palette, false);
+        box.addView(state);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        AlertDialog bookDialog = dialog().setView(scroll)
+                .setPositiveButton(R.string.open, (d, w) -> openBook(b))
                 .setNeutralButton(R.string.remove, (d, w) -> {
-                    library.remove(b.id);
-                    Covers.forget(this, b.id);
-                    releaseIfUnused(b.uri);
+                    removeBook(b);
                     reload();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
+        state.setOnClickListener(v -> {
+            bookDialog.dismiss();
+            readingState(java.util.Collections.singletonList(b));
+        });
         favorite.setOnClickListener(v -> {
-            b.favorite = !b.favorite;
-            library.put(b);
+            library.edit(() -> b.favorite = !b.favorite);
             bookDialog.dismiss();
             reload();
         });
@@ -640,21 +652,22 @@ public final class LibraryActivity extends Activity {
         dialog().setTitle(R.string.edit_metadata).setView(box)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     String newTitle = title.getText().toString().trim();
-                    if (!newTitle.isEmpty()) b.title = newTitle;
-                    b.author = author.getText().toString().trim();
-                    b.metadataEdited = true;
-                    library.put(b);
+                    String newAuthor = author.getText().toString().trim();
+                    library.edit(() -> {
+                        if (!newTitle.isEmpty()) b.title = newTitle;
+                        b.author = newAuthor;
+                        b.metadataEdited = true;
+                    }, getString(R.string.metadata_saved));
                     reload();
-                    Toast.makeText(this, R.string.metadata_saved, Toast.LENGTH_SHORT).show();
                 }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private void coverOptions(Library.Book b) {
         String[] items = {getString(R.string.choose_cover), getString(R.string.regenerate_cover)};
         dialog().setTitle(R.string.cover_options).setItems(items, (d, which) -> {
-            if (which == 0) pickCover(b.id);
+            if (which == 0) pickCover(b.coverKey());
             else {
-                Covers.forget(this, b.id);
+                Covers.forget(this, b.coverKey());
                 reload();
             }
         }).show();
@@ -690,7 +703,11 @@ public final class LibraryActivity extends Activity {
         });
     }
 
-    private void releaseIfUnused(String uri) {
+    private void removeBook(Library.Book b) {
+        library.remove(b);
+        if (b.hidden) return;
+        Covers.forget(this, b.coverKey());
+        String uri = b.uri;
         if (uri == null) return;
         for (String f : folders()) if (uri.startsWith(f)) return; // still covered by a folder grant
         try {
@@ -706,101 +723,161 @@ public final class LibraryActivity extends Activity {
         return s;
     }
 
-    private void scan() {
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            pullX = e.getX();
+            pullY = e.getY();
+            pulling = !selectionMode && !refreshing && query.getVisibility() != View.VISIBLE
+                    && scroller.getScrollY() == 0 && pullY >= scroller.getY() && !prefs.s("folders", "").isEmpty();
+        } else if (pulling) {
+            float dy = e.getY() - pullY;
+            if (action == MotionEvent.ACTION_CANCEL || e.getPointerCount() > 1 || dy < -dp(8)
+                    || Math.abs(e.getX() - pullX) > Math.max(dp(20), dy)) pulling = false;
+            else if (action == MotionEvent.ACTION_UP && dy >= dp(88) && scroller.getScrollY() == 0) {
+                pulling = false;
+                e.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(e);
+                e.setAction(action);
+                scan(Scan.RESCAN);
+                return true;
+            }
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    private void scan(Scan request) {
         final Set<String> roots = folders();
-        Toast.makeText(this, R.string.scanning, Toast.LENGTH_SHORT).show();
+        if (roots.isEmpty()) {
+            showFolderWarning(java.util.Collections.emptySet());
+            return;
+        }
+        if (refreshing) {
+            if (pendingScan == null || request.ordinal() > pendingScan.ordinal()) pendingScan = request;
+            return;
+        }
+        refreshing = true;
+        // Earlier libraries did not record the containing directory.
+        boolean indexParents = false;
+        if (firstScan) {
+            firstScan = false;
+            for (Library.Book b : all) if (b.parent == null && roots.contains(Library.treeRoot(b))) {
+                indexParents = true;
+                break;
+            }
+        }
+        boolean deep = request == Scan.DEEP || indexParents;
+        if (request != Scan.AUTO) Toast.makeText(this, R.string.scanning, Toast.LENGTH_SHORT).show();
         bg.execute(() -> {
             List<Library.Book> found = new ArrayList<>();
-            // Roots that could not be listed completely (revoked access, unmounted card, provider
-            // error): their books are kept rather than treated as deleted.
-            List<String> incomplete = new ArrayList<>();
+            // Keep entries under revoked grants, unmounted cards and incomplete listings.
+            Set<String> complete = new HashSet<>(), unreadable = new LinkedHashSet<>();
             for (String f : roots) {
                 Uri tree = Uri.parse(f);
-                boolean complete;
                 try {
-                    complete = walk(tree, DocumentsContract.getTreeDocumentId(tree), 0, found);
+                    if (walk(tree, deep, found, complete, unreadable)) complete.add(f);
                 } catch (Exception e) {
-                    complete = false;
-                }
-                if (!complete) incomplete.add(f);
-            }
-            Set<String> ids = new HashSet<>();
-            final int[] movedCount = {0};
-            List<Library.Book> updates = new ArrayList<>();
-            for (Library.Book b : found) {
-                if (!ids.add(b.id)) continue;
-                Library.Book old = library.find(b.id);
-                if (old == null) {
-                    // Same document already known under another id (e.g. its size was not reported).
-                    Library.Book same = library.findByUri(b.uri);
-                    if (same != null) {
-                        ids.add(same.id);
-                        Library.Book known = same.copy();
-                        known.folder = true;
-                        known.size = b.size;
-                        known.format = b.format;
-                        if (!known.metadataEdited) known.title = b.title;
-                        updates.add(known);
-                    } else updates.add(b);
-                } else if (old.uri == null || !old.uri.equals(b.uri)) {
-                    Library.Book moved = old.copy(); // never mutate shared entries off the UI thread
-                    moved.uri = b.uri;
-                    updates.add(moved);
-                    movedCount[0]++;
+                    unreadable.add(f);
                 }
             }
-            List<String> removes = new ArrayList<>();
-            for (Library.Book b : library.all()) {
-                if (!b.folder || b.opened != 0 || ids.contains(b.id)) continue;
-                boolean keep = false;
-                for (String f : incomplete) if (b.uri != null && b.uri.startsWith(f)) keep = true;
-                if (!keep) removes.add(b.id);
-            }
-            library.putAll(updates, removes);
             runOnUiThread(() -> {
+                refreshing = false;
                 if (isDestroyed()) return;
-                reload();
-                if (movedCount[0] > 0) Toast.makeText(this,
-                        getResources().getQuantityString(R.plurals.moved_count, movedCount[0], movedCount[0]),
-                        Toast.LENGTH_SHORT).show();
+                Scan pending = pendingScan;
+                pendingScan = null;
+                if (!roots.equals(folders())) {
+                    scan(pending == null ? Scan.AUTO : pending);
+                    return;
+                }
+                showFolderWarning(unreadable);
+                Library.ScanResult result = library.applyScan(getApplicationContext(), found, complete);
+                if (result.changed) reload();
+                if (pending != null) scan(pending);
+                String message = null;
+                if (result.added > 0 || request != Scan.AUTO)
+                    message = getString(R.string.scan_result, result.found, result.added);
+                if (result.moved > 0 && result.added == 0)
+                    message = getResources().getQuantityString(R.plurals.moved_count, result.moved, result.moved);
+                if (message != null && shown.size() < all.size()) message += " " + getString(R.string.scan_filtered);
+                if (request != Scan.AUTO && !complete.containsAll(roots))
+                    message = getString(unreadable.isEmpty() ? R.string.scan_partial : R.string.scan_unreadable);
+                if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
             });
         });
     }
 
-    /** Lists a folder tree; returns false if some folder could not be read. */
-    private boolean walk(Uri tree, String docId, int depth, List<Library.Book> out) {
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
-        String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE};
-        List<String> dirs = new ArrayList<>();
-        try (Cursor c = getContentResolver().query(children, cols, null, null, null)) {
+    private void showFolderWarning(Set<String> unreadable) {
+        View warning = findViewById(R.id.folderWarning);
+        String key = join(unreadable);
+        if (unreadable.isEmpty()) dismissedFolders = null;
+        warning.setTag(key);
+        if (unreadable.isEmpty() || key.equals(dismissedFolders)) {
+            warning.setVisibility(View.GONE);
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (String root : unreadable) names.add(Uri.parse(root).getLastPathSegment());
+        TextView access = findViewById(R.id.folderAccess);
+        access.setText(getString(R.string.folder_access, android.text.TextUtils.join(", ", names)));
+        warning.setVisibility(View.VISIBLE);
+    }
+
+    /** A partial listing can add books, but cannot prove that any are gone. */
+    private boolean walk(Uri tree, boolean deep, List<Library.Book> out, Set<String> complete, Set<String> unreadable) {
+        Set<String> visited = new HashSet<>();
+        List<String> level = java.util.Collections.singletonList(DocumentsContract.getTreeDocumentId(tree));
+        for (int depth = 0; !level.isEmpty(); depth++) {
+            if (!deep && depth > 10) return false;
+            List<String> next = new ArrayList<>();
+            for (String id : level) {
+                if (isDestroyed()) return false;
+                if (!visited.add(id)) continue;
+                Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
+                if (listFolder(tree, children, next, out)) complete.add(children.toString());
+                else unreadable.add(tree.toString());
+            }
+            level = next;
+        }
+        return !unreadable.contains(tree.toString());
+    }
+
+    private boolean listFolder(Uri tree, Uri children, List<String> dirs, List<Library.Book> out) {
+        try (Cursor c = getContentResolver().query(children, null, null, null, null)) {
             if (c == null) return false;
+            int idCol = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+            int nameCol = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+            int typeCol = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE);
+            int sizeCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);
+            int timeCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
             long now = System.currentTimeMillis();
             while (c.moveToNext()) {
-                String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
+                String id = c.getString(idCol), name = c.getString(nameCol), mime = c.getString(typeCol);
                 if (name == null || name.startsWith(".")) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     dirs.add(id);
                 } else if (Opener.supportedName(name)) {
-                    long size = c.isNull(3) ? 0 : c.getLong(3);
+                    long size = sizeCol < 0 || c.isNull(sizeCol) ? 0 : c.getLong(sizeCol);
                     Library.Book b = new Library.Book();
                     b.id = Library.idFor(name, size);
+                    b.parent = children.toString();
                     b.uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString();
                     b.title = Text.baseName(name);
                     String ext = name.toLowerCase(Locale.ROOT).endsWith(".fb2.zip") ? "fb2" : Text.ext(name);
                     b.format = ext.toUpperCase(Locale.ROOT);
                     b.size = size;
+                    if (timeCol >= 0 && !c.isNull(timeCol)) b.modified = c.getLong(timeCol);
                     b.added = now;
                     b.folder = true;
                     out.add(b);
                 }
             }
+            Bundle extras = c.getExtras();
+            if (extras != null && (extras.getBoolean(DocumentsContract.EXTRA_LOADING)
+                    || extras.getString(DocumentsContract.EXTRA_ERROR) != null)) return false;
         } catch (Exception e) {
             return false;
         }
-        boolean complete = true;
-        if (depth < 10) for (String d : dirs) complete &= walk(tree, d, depth + 1, out);
-        return complete;
+        return true;
     }
 
     private void manageFolders() {
@@ -812,7 +889,7 @@ public final class LibraryActivity extends Activity {
         }
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(R.string.folders)
                 .setPositiveButton(R.string.add_folder, (d, w) -> pickFolder())
-                .setNeutralButton(R.string.rescan, (d, w) -> scan())
+                .setNeutralButton(R.string.rescan, (d, w) -> scan(Scan.RESCAN))
                 .setNegativeButton(android.R.string.cancel, null);
         if (f.isEmpty()) b.setMessage(R.string.no_folders);
         else b.setItems(names, (d, which) -> new AlertDialog.Builder(this).setTitle(names[which])
@@ -823,10 +900,8 @@ public final class LibraryActivity extends Activity {
                     try {
                         getContentResolver().releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     } catch (Exception ignored) {}
-                    List<String> removes = new ArrayList<>();
-                    for (Library.Book book : library.all()) if (book.folder && book.opened == 0) removes.add(book.id);
-                    library.putAll(new ArrayList<>(), removes);
-                    if (!f.isEmpty()) scan();
+                    library.applyScan(getApplicationContext(), java.util.Collections.emptyList(), java.util.Collections.singleton(uri));
+                    scan(Scan.AUTO);
                     reload();
                 })
                 .setNegativeButton(android.R.string.cancel, null).show());
@@ -835,44 +910,126 @@ public final class LibraryActivity extends Activity {
 
     // ---- menu, settings, about ------------------------------------------------------------------
 
+    private void sortMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        for (int i = 0; i < SORTS.length; i++) menu.getMenu().add(0, i, i, SORTS[i]);
+        menu.getMenu().setGroupCheckable(0, true, true);
+        menu.getMenu().getItem(Shelf.sort(prefs.shelfSort())).setChecked(true);
+        menu.setOnMenuItemClickListener(item -> {
+            prefs.put("shelfSort", item.getItemId());
+            reload();
+            scroller.scrollTo(0, 0);
+            return true;
+        });
+        menu.show();
+    }
+
     private void menu(View anchor) {
         if (selectionMode) {
             selectionMenu(anchor);
             return;
         }
         PopupMenu m = new PopupMenu(this, anchor);
-        int[] sorting = {R.string.sort_recent, R.string.sort_title, R.string.sort_author, R.string.sort_progress};
-        for (int i = 0; i < sorting.length; i++) m.getMenu().add(0, 10 + i, i, sorting[i]);
+        if (!folders().isEmpty()) {
+            m.getMenu().add(0, 9, 1, R.string.rescan);
+            m.getMenu().add(0, 10, 2, R.string.deep_scan);
+        }
+        List<Library.Book> hidden = library.list(true);
+        if (!hidden.isEmpty()) m.getMenu().add(0, 11, 3, R.string.restore_hidden);
         m.getMenu().add(0, 4, 4, R.string.select_books);
-        m.getMenu().add(0, 5, 5, R.string.compact_view).setCheckable(true).setChecked(prefs.b("compactLibrary", false));
         m.getMenu().add(0, 6, 6, R.string.collections);
         m.getMenu().add(0, 7, 7, R.string.duplicates);
         m.getMenu().add(0, 1, 8, R.string.settings);
         m.getMenu().add(0, 2, 9, R.string.folders);
-        m.getMenu().add(0, 3, 10, R.string.about);
+        m.getMenu().add(0, 8, 10, R.string.backup);
+        m.getMenu().add(0, 3, 11, R.string.about);
         m.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
-            if (id >= 10 && id <= 13) {
-                prefs.put("shelfSort", id - 10);
-                filter();
-                return true;
-            }
             switch (id) {
                 case 1: settings(); break;
                 case 2: manageFolders(); break;
                 case 3: about(); break;
                 case 4: startSelection(); break;
-                case 5:
-                    prefs.put("compactLibrary", !prefs.b("compactLibrary", false));
-                    filter();
-                    break;
                 case 6: manageCollections(); break;
                 case 7: showDuplicates(); break;
+                case 9: scan(Scan.RESCAN); break;
+                case 10: scan(Scan.DEEP); break;
+                case 11: restoreHidden(hidden); break;
+                case 8:
+                    dialog().setTitle(R.string.backup)
+                            .setItems(new String[]{getString(R.string.export_state), getString(R.string.import_state)},
+                                    (d, index) -> pickBackup(index == 0)).show();
+                    break;
                 default: break;
             }
             return true;
         });
         m.show();
+    }
+
+    private void restoreHidden(List<Library.Book> hidden) {
+        String[] names = new String[hidden.size()];
+        boolean[] restore = new boolean[hidden.size()];
+        for (int i = 0; i < hidden.size(); i++) {
+            Library.Book book = hidden.get(i);
+            String file = book.uri == null ? "" : Uri.parse(book.uri).getLastPathSegment();
+            names[i] = (book.title == null ? "?" : book.title) + (file == null || file.isEmpty() ? "" : "\n" + file);
+        }
+        dialog().setTitle(R.string.restore_hidden)
+                .setMultiChoiceItems(names, restore, (d, i, checked) -> restore[i] = checked)
+                .setPositiveButton(R.string.restore, (d, w) -> {
+                    library.edit(() -> {
+                        for (int i = 0; i < restore.length; i++) if (restore[i]) hidden.get(i).hidden = false;
+                    });
+                    reload();
+                }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void pickBackup(boolean export) {
+        Intent i = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
+        if (export) i.putExtra(Intent.EXTRA_TITLE, "Recto.json");
+        try {
+            startActivityForResult(i, export ? REQ_EXPORT : REQ_IMPORT);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.no_picker, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void transferBackup(Uri uri, boolean export) {
+        bg.execute(() -> {
+            try {
+                if (export) {
+                    try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        ReadingBackup.write(out, library.snapshots(), prefs);
+                    }
+                    runOnUiThread(() -> Toast.makeText(this, R.string.backup_saved, Toast.LENGTH_SHORT).show());
+                } else {
+                    ReadingBackup backup;
+                    try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                        backup = new ReadingBackup(in);
+                    }
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing()) return;
+                        dialog().setTitle(R.string.import_state).setMessage(R.string.restore_confirm)
+                                .setPositiveButton(R.string.import_state, (d, w) -> restoreBackup(backup))
+                                .setNegativeButton(android.R.string.cancel, null).show();
+                    });
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, R.string.backup_error, Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void restoreBackup(ReadingBackup backup) {
+        try {
+            int restored = library.restore(backup, prefs);
+            library.save(getString(R.string.restore_done, restored, Math.max(0, backup.total() - restored)));
+            recreate();
+        } catch (org.json.JSONException e) {
+            Toast.makeText(this, R.string.backup_error, Toast.LENGTH_LONG).show();
+        }
     }
 
     private void showDuplicates() {
@@ -928,6 +1085,7 @@ public final class LibraryActivity extends Activity {
         PopupMenu m = new PopupMenu(this, anchor);
         m.getMenu().add(0, 1, 0, R.string.add_to_collection);
         m.getMenu().add(0, 2, 1, R.string.favorite_add);
+        m.getMenu().add(0, 5, 2, R.string.reading_state);
         m.getMenu().add(0, 3, 2, R.string.remove_selected);
         m.getMenu().add(0, 4, 3, R.string.cancel_selection);
         m.setOnMenuItemClickListener(item -> {
@@ -935,6 +1093,13 @@ public final class LibraryActivity extends Activity {
                 case 1: if (hasSelection()) chooseCollection(); break;
                 case 2: if (hasSelection()) favoriteSelected(); break;
                 case 3: if (hasSelection()) removeSelected(); break;
+                case 5:
+                    if (hasSelection()) {
+                        List<Library.Book> targets = new ArrayList<>();
+                        for (Library.Book b : all) if (selected.contains(b.id)) targets.add(b);
+                        readingState(targets);
+                    }
+                    break;
                 default: exitSelection();
             }
             return true;
@@ -942,11 +1107,31 @@ public final class LibraryActivity extends Activity {
         m.show();
     }
 
+    private void readingState(List<Library.Book> targets) {
+        String[] items = {getString(R.string.mark_read), getString(R.string.mark_unread), getString(R.string.reset_progress)};
+        dialog().setTitle(R.string.reading_state).setItems(items, (d, which) -> {
+            Runnable change = () -> {
+                library.edit(() -> {
+                    for (Library.Book b : targets) {
+                        b.opened = which == 0 ? System.currentTimeMillis() : 0;
+                        b.progress = which == 0 ? 1f : 0f;
+                        if (which == 2) b.pos = null;
+                    }
+                });
+                exitSelection();
+                reload();
+            };
+            if (which == 2) dialog().setTitle(R.string.reset_progress).setMessage(R.string.reset_confirm)
+                    .setPositiveButton(android.R.string.ok, (dlg, w) -> change.run())
+                    .setNegativeButton(android.R.string.cancel, null).show();
+            else change.run();
+        }).show();
+    }
+
     private void favoriteSelected() {
-        for (Library.Book b : library.all()) if (selected.contains(b.id)) {
-            b.favorite = true;
-            library.put(b);
-        }
+        library.edit(() -> {
+            for (Library.Book b : all) if (selected.contains(b.id)) b.favorite = true;
+        });
         exitSelection();
         reload();
     }
@@ -955,9 +1140,7 @@ public final class LibraryActivity extends Activity {
         dialog().setTitle(R.string.remove_selected).setMessage(R.string.remove_selected_q)
                 .setPositiveButton(R.string.remove, (d, w) -> {
                     for (Library.Book b : new ArrayList<>(all)) if (selected.contains(b.id)) {
-                        library.remove(b.id);
-                        Covers.forget(this, b.id);
-                        releaseIfUnused(b.uri);
+                        removeBook(b);
                     }
                     exitSelection();
                     reload();
@@ -1034,10 +1217,9 @@ public final class LibraryActivity extends Activity {
     }
 
     private void assignSelection(String name) {
-        for (Library.Book b : library.all()) if (selected.contains(b.id)) {
-            b.setCollection(name, true);
-            library.put(b);
-        }
+        library.edit(() -> {
+            for (Library.Book b : all) if (selected.contains(b.id)) b.setCollection(name, true);
+        });
         exitSelection();
         buildShelf();
         reload();
@@ -1073,11 +1255,12 @@ public final class LibraryActivity extends Activity {
 
     private void renameCollection(String old) {
         collectionDialog(R.string.rename, old, name -> {
-            for (Library.Book b : library.all()) if (b.inCollection(old)) {
-                b.setCollection(old, false);
-                b.setCollection(name, true);
-                library.put(b);
-            }
+            library.edit(() -> {
+                for (Library.Book b : library.records()) if (b.inCollection(old)) {
+                    b.setCollection(old, false);
+                    b.setCollection(name, true);
+                }
+            });
             List<String> names = collections();
             names.remove(old);
             names.add(name);
@@ -1091,10 +1274,9 @@ public final class LibraryActivity extends Activity {
     private void confirmDeleteCollection(String name) {
         dialog().setTitle(name).setMessage(R.string.collection_delete_q)
                 .setPositiveButton(R.string.delete, (d, w) -> {
-                    for (Library.Book b : library.all()) if (b.inCollection(name)) {
-                        b.setCollection(name, false);
-                        library.put(b);
-                    }
+                    library.edit(() -> {
+                        for (Library.Book b : library.records()) if (b.inCollection(name)) b.setCollection(name, false);
+                    });
                     List<String> names = collections();
                     names.remove(name);
                     storeCollections(names);
@@ -1108,32 +1290,12 @@ public final class LibraryActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(8), dp(24), dp(8));
-        TextView themeLabel = new TextView(this);
-        themeLabel.setText(R.string.app_theme);
-        themeLabel.setTextSize(13);
-        themeLabel.setTypeface(Typefaces.medium(this));
-        themeLabel.setTextColor(palette.text);
-        themeLabel.setPadding(0, dp(8), 0, dp(8));
-        box.addView(themeLabel);
-        final int[] themeNames = {R.string.theme_system, R.string.theme_light, R.string.theme_dark};
-        LinearLayout row = new LinearLayout(this);
-        List<TextView> chips = new ArrayList<>();
-        for (int i = 0; i < 3; i++) {
-            TextView t = new TextView(this);
-            t.setText(themeNames[i]);
-            t.setTextSize(13);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            lp.setMarginEnd(dp(6));
-            row.addView(t, lp);
-            chips.add(t);
-            final int idx = i;
-            t.setOnClickListener(v -> {
-                prefs.put("appTheme", idx);
-                for (int k = 0; k < chips.size(); k++) chip(chips.get(k), k == idx);
-            });
-            chip(t, i == prefs.appTheme());
-        }
-        box.addView(row);
+        settingChoices(box, R.string.app_theme, "appTheme", 0,
+                R.string.theme_system, R.string.theme_light, R.string.theme_dark, R.string.theme_black);
+        settingChoices(box, R.string.cover_size, "coverSize", 1,
+                R.string.size_small, R.string.size_medium, R.string.size_large);
+        addSwitch(box, R.string.edge_light, "edgeLight", false);
+        addSwitch(box, R.string.next_volume, "nextVolume", false);
         addSwitch(box, R.string.keep_screen_on, "keepOn", true);
         addSwitch(box, R.string.volume_keys, "volKeys", true);
         addSwitch(box, R.string.tap_zones, "tapZones", true);
@@ -1144,13 +1306,38 @@ public final class LibraryActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
         dialog().setTitle(R.string.settings).setView(sv)
-                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                .setPositiveButton(android.R.string.ok, null).setOnDismissListener(d -> {
                     if (prefs.appTheme() != themeApplied) recreate();
+                    else updateLayout();
                 }).show();
     }
 
-    private void chip(TextView t, boolean on) {
-        Chrome.chip(this, t, palette, on);
+    private void settingChoices(LinearLayout box, int label, String key, int def, int... labels) {
+        TextView heading = new TextView(this);
+        heading.setText(label);
+        heading.setTextSize(13);
+        heading.setTypeface(Typefaces.medium(this));
+        heading.setTextColor(palette.text);
+        heading.setPadding(0, dp(8), 0, dp(8));
+        box.addView(heading);
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+        LinearLayout row = new LinearLayout(this);
+        scroll.addView(row);
+        box.addView(scroll);
+        for (int i = 0; i < labels.length; i++) {
+            TextView t = new TextView(this);
+            t.setText(labels[i]);
+            t.setTextSize(13);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginEnd(dp(6));
+            row.addView(t, lp);
+            final int idx = i;
+            t.setOnClickListener(v -> {
+                prefs.put(key, idx);
+                for (int k = 0; k < row.getChildCount(); k++) Chrome.chip(this, (TextView) row.getChildAt(k), palette, k == idx);
+            });
+            Chrome.chip(this, t, palette, i == prefs.i(key, def));
+        }
     }
 
     private void addSwitch(LinearLayout box, int label, String key, boolean def) {

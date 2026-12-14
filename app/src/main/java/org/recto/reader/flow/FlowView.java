@@ -19,6 +19,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.recto.reader.screen.Spread;
 
@@ -54,7 +55,7 @@ public final class FlowView extends FrameLayout {
 
     /** Typography and layout settings. Margins and insets in px. */
     public static final class Style {
-        public int fontPercent = 100, font, lineHeight, align, marginH, marginV, insetTop, insetBottom, insetLeft, insetRight;
+        public int fontPercent = 100, font, lineHeight, align, marginH, marginV, insetTop, insetBottom;
         public int bg = 0xffffffff, fg = 0xff1a1a1a, link = 0xff1a5fb4;
         public boolean forceBg, forceFg, hyphens, scroll;
         /** Absolute URL of a user font on the book origin, or null. Never a file path. */
@@ -64,7 +65,7 @@ public final class FlowView extends FrameLayout {
             Style s = new Style();
             s.fontPercent = fontPercent; s.font = font; s.lineHeight = lineHeight; s.align = align;
             s.marginH = marginH; s.marginV = marginV; s.insetTop = insetTop; s.insetBottom = insetBottom;
-            s.insetLeft = insetLeft; s.insetRight = insetRight; s.bg = bg; s.fg = fg; s.link = link;
+            s.bg = bg; s.fg = fg; s.link = link;
             s.forceBg = forceBg; s.forceFg = forceFg; s.hyphens = hyphens; s.scroll = scroll;
             s.userFontUrl = userFontUrl;
             return s;
@@ -95,6 +96,7 @@ public final class FlowView extends FrameLayout {
     private String target;
     private final List<int[]> back = new ArrayList<>(); // chapter, text position
     private long[] cumulative;
+    private JSONArray marks;
 
     public FlowView(Context c) {
         super(c);
@@ -162,6 +164,31 @@ public final class FlowView extends FrameLayout {
     public void setListener(Listener l) { listener = l; }
 
     public void setSelecting(boolean s) { selecting = s; }
+
+    public void selection(android.webkit.ValueCallback<String> result) {
+        web.evaluateJavascript("__R.selection()", result);
+    }
+
+    public void setMarks(JSONArray value) {
+        marks = value;
+        if (!loading && chapter >= 0) web.evaluateJavascript("__R.notes(" + ranges() + ")", null);
+    }
+
+    private JSONArray ranges() {
+        JSONArray ranges = new JSONArray();
+        if (marks != null) for (int i = 0; i < marks.length(); i++) {
+            JSONObject mark = marks.optJSONObject(i);
+            if (mark == null) continue;
+            String[] pos = mark.optString("pos").split(":");
+            if (pos.length != 5 || !"c".equals(pos[0])) continue;
+            try {
+                int start = Integer.parseInt(pos[2]), end = Integer.parseInt(pos[4]);
+                if (Integer.parseInt(pos[1]) == chapter && start >= 0 && end > start)
+                    ranges.put(new JSONArray().put(start).put(end));
+            } catch (NumberFormatException ignored) {}
+        }
+        return ranges;
+    }
 
     /** Side taps turn pages (true) or every tap opens the menu (false). */
     public void setTapZones(boolean on) { tapZones = on; }
@@ -296,7 +323,13 @@ public final class FlowView extends FrameLayout {
         if (book == null || cumulative == null || chapter < 0) return 0;
         long total = cumulative[cumulative.length - 1];
         float w = book.chapters.get(chapter).weight;
-        return (cumulative[chapter] + w * (pages <= 1 ? 0 : page / (float) (pages - 1))) / total;
+        return (cumulative[chapter] + w * (loading ? 0 : pages <= 1 ? 1 : page / (float) (pages - 1))) / total;
+    }
+
+    /** Approximate the remaining chapters from this chapter's page density. */
+    public int laterPages() {
+        long left = cumulative[cumulative.length - 1] - cumulative[chapter + 1];
+        return Math.round(left / (float) book.chapters.get(chapter).weight * pages);
     }
 
     public void seek(float f) {
@@ -343,7 +376,7 @@ public final class FlowView extends FrameLayout {
     private String layoutOpts(Style s) {
         float d = density;
         int t = Math.round((s.marginV + s.insetTop) / d), b = Math.round((s.marginV + s.insetBottom) / d);
-        int l = Math.round((s.marginH + s.insetLeft) / d), r = Math.round((s.marginH + s.insetRight) / d);
+        int l = Math.round(s.marginH / d), r = l;
         return "{\"m\":[" + t + "," + r + "," + b + "," + l + "],\"scroll\":" + s.scroll + sizeOpts() + "}";
     }
 
@@ -508,7 +541,7 @@ public final class FlowView extends FrameLayout {
             if (destroyed || book == null || chapter < 0 || !loading) return;
             String lang = book.language != null ? JSONObject.quote(book.language) : "null";
             view.evaluateJavascript(readerJs + "\n__R.init({\"m\":" + layoutOptsArray() + ",\"scroll\":" + style.scroll
-                    + sizeOpts() + ",\"lang\":" + lang + ",\"target\":" + target + "});", null);
+                    + sizeOpts() + ",\"lang\":" + lang + ",\"target\":" + target + "});__R.notes(" + ranges() + ");", null);
         }
 
     }

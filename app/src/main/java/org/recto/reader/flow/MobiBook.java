@@ -33,6 +33,7 @@ public final class MobiBook {
     private static final int RECORD_CAP = 64 << 20;
     /** Decompressed embedded font. A hostile header must not allocate more than this. */
     private static final int FONT_CAP = 16 << 20;
+    private static final int TEXT_CAP = 64 << 20;
 
     private Seekable src;
     private int[] offsets;
@@ -219,9 +220,12 @@ public final class MobiBook {
                 byte[] c = recs.get(r);
                 if (!magic(c, 0, "CDIC")) throw new IOException("Bad CDIC record");
                 int count = u32(c, 8), bits = u32(c, 12);
+                if (bits < 0 || bits > 20 || count < 0 || count > (1 << 20)) throw new IOException("Bad CDIC record");
                 int n = Math.min(1 << bits, count - phrases.size());
+                if (n < 0 || 16 + n * 2 > c.length) throw new IOException("Bad CDIC record");
                 for (int i = 0; i < n; i++) {
                     int off = u16(c, 16 + i * 2);
+                    if (18 + off > c.length) throw new IOException("Bad CDIC record");
                     int blen = u16(c, 16 + off);
                     int l = blen & 0x7fff, s = 18 + off;
                     byte[] ph = new byte[Math.max(0, Math.min(l, c.length - s))];
@@ -266,6 +270,7 @@ public final class MobiBook {
                     phrases.set(r, ph);
                     done.set(r, true);
                 }
+                if (out.size() + ph.length > TEXT_CAP) throw new IOException("MOBI text too large");
                 out.write(ph, 0, ph.length);
             }
         }
@@ -294,6 +299,7 @@ public final class MobiBook {
             if (h.compression == 2) palmdoc(r, size, out);
             else if (h.compression == 17480) huff.unpack(r, size, out, 0);
             else out.write(r, 0, size);
+            if (out.size() > TEXT_CAP) throw new IOException("MOBI text too large");
         }
         byte[] t = out.toByteArray();
         if (h.textLength > 0 && h.textLength < t.length) {
@@ -328,10 +334,12 @@ public final class MobiBook {
         byte[] h = record(idx);
         if (!magic(h, 0, "INDX")) throw new IOException("Bad INDX");
         int count = u32(h, 24), ncncx = u32(h, 52);
+        if (count < 0 || ncncx < 0) throw new IOException("Bad INDX");
         int tagx = -1;
         for (int i = 0; i + 4 <= h.length; i++) if (magic(h, i, "TAGX")) { tagx = i; break; }
         if (tagx < 0) throw new IOException("No TAGX");
         int firstEntry = u32(h, tagx + 4), controlBytes = u32(h, tagx + 8);
+        if (controlBytes < 0 || controlBytes > 1024) throw new IOException("Bad TAGX");
         List<int[]> tagDefs = new ArrayList<>(); // tag, values per entry, mask, eof
         for (int i = tagx + 12; i + 4 <= tagx + firstEntry && i + 4 <= h.length; i += 4)
             tagDefs.add(new int[]{h[i] & 0xff, h[i + 1] & 0xff, h[i + 2] & 0xff, h[i + 3] & 0xff});
@@ -350,6 +358,7 @@ public final class MobiBook {
             byte[] d = record(i);
             if (!magic(d, 0, "INDX")) continue;
             int idxt = u32(d, 20), n = u32(d, 24);
+            if (n < 0 || idxt < 0 || idxt + 4L + 2L * n > d.length) throw new IOException("Bad INDX");
             int[] starts = new int[n + 1];
             for (int j = 0; j < n; j++) starts[j] = u16(d, idxt + 4 + 2 * j);
             starts[n] = idxt;
@@ -681,7 +690,7 @@ public final class MobiBook {
             byte[] f = record(fdst);
             if (magic(f, 0, "FDST")) {
                 int cnt = u32(f, 8);
-                for (int i = 0; i < cnt; i++) flows.add(new int[]{u32(f, 12 + i * 8), u32(f, 16 + i * 8)});
+                for (int i = 0; i < cnt && 12L + i * 8L + 8 <= f.length; i++) flows.add(new int[]{u32(f, 12 + i * 8), u32(f, 16 + i * 8)});
             }
         }
         if (flows.isEmpty()) flows.add(new int[]{0, raw.length});

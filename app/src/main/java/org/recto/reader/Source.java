@@ -25,7 +25,7 @@ final class Source {
     static final class Info {
         String name = "document";
         long size = -1;
-        String mime;
+        long modified;
     }
 
     static Info info(Context c, Uri uri) {
@@ -34,15 +34,19 @@ final class Source {
             File f = new File(uri.getPath());
             i.name = f.getName();
             i.size = f.length();
+            i.modified = f.lastModified();
             return i;
         }
-        try (Cursor cur = c.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+        try (Cursor cur = c.getContentResolver().query(uri, null, null, null, null)) {
             if (cur != null && cur.moveToFirst()) {
-                if (!cur.isNull(0)) i.name = cur.getString(0);
-                if (!cur.isNull(1)) i.size = cur.getLong(1);
+                int name = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int size = cur.getColumnIndex(OpenableColumns.SIZE);
+                int time = cur.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                if (name >= 0 && !cur.isNull(name)) i.name = cur.getString(name);
+                if (size >= 0 && !cur.isNull(size)) i.size = cur.getLong(size);
+                if (time >= 0 && !cur.isNull(time)) i.modified = cur.getLong(time);
             }
         } catch (Exception ignored) {}
-        try { i.mime = c.getContentResolver().getType(uri); } catch (Exception ignored) {}
         if ("document".equals(i.name) && uri.getLastPathSegment() != null) {
             String seg = uri.getLastPathSegment();
             i.name = seg.substring(seg.lastIndexOf('/') + 1);
@@ -75,16 +79,16 @@ final class Source {
 
     /**
      * A seekable descriptor. Streams (pipes from cloud providers) are copied to the cache first if
-     * {@code allowCopy}; otherwise {@link NotSeekable} is thrown (background work must not download).
+     * metadata is supplied. Otherwise throw {@link NotSeekable} so background work never downloads.
      */
-    static ParcelFileDescriptor openFd(Context c, Uri uri, boolean allowCopy) throws IOException {
+    static ParcelFileDescriptor openFd(Context c, Uri uri, Info copyInfo) throws IOException {
         ParcelFileDescriptor fd = raw(c, uri);
         if (fd.getStatSize() >= 0) return fd;
-        if (!allowCopy) {
+        if (copyInfo == null) {
             Text.close(fd);
             throw new NotSeekable();
         }
-        File copy = cacheCopy(c, uri, fd);
+        File copy = cacheCopy(c, uri, fd, copyInfo);
         return ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
@@ -92,7 +96,7 @@ final class Source {
         return new FileSeekable(new FileInputStream(fd.getFileDescriptor()), fd);
     }
 
-    private static File cacheCopy(Context c, Uri uri, ParcelFileDescriptor fd) throws IOException {
+    private static File cacheCopy(Context c, Uri uri, ParcelFileDescriptor fd, Info info) throws IOException {
         // One copy at a time: concurrent copies must not delete each other's files.
         synchronized (CACHE_LOCK) {
             File dir = new File(c.getCacheDir(), "open");
@@ -100,8 +104,8 @@ final class Source {
                 Text.close(fd);
                 throw new IOException("No cache directory");
             }
-            File dst = new File(dir, Text.sha1(uri.toString()));
-            if (dst.isFile() && dst.length() > 0) {
+            File dst = new File(dir, Text.sha1(uri + "|" + info.size + "|" + info.modified));
+            if (info.modified > 0 && info.size > 0 && dst.isFile() && dst.length() == info.size) {
                 Text.close(fd);
                 dst.setLastModified(System.currentTimeMillis()); // most recently used
                 return dst;

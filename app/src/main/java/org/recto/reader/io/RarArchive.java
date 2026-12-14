@@ -74,7 +74,7 @@ public final class RarArchive extends Archive {
                     unp |= u32(fh, 36) << 32;
                     p = 40;
                 }
-                if (p + nameSize > hsize) throw new IOException("Corrupt RAR archive");
+                if (pack < 0 || unp < 0 || p + nameSize > hsize) throw new IOException("Corrupt RAR archive");
                 String name = decodeV4Name(fh, p, nameSize, (flags & 0x200) != 0).replace('\\', '/');
                 boolean dir = (flags & 0xe0) == 0xe0, enc = (flags & 0x04) != 0, split = (flags & 0x03) != 0;
                 if (split && !dir && org.recto.reader.util.Text.isImageName(name)) splitImage = true;
@@ -86,6 +86,7 @@ public final class RarArchive extends Archive {
                 src.readFully(pos + 7, h, 7, 4);
                 add = u32(h, 7);
             }
+            if (add < 0 || pos + hsize + add <= pos) throw new IOException("Corrupt RAR archive");
             pos += hsize + add;
         }
     }
@@ -162,6 +163,7 @@ public final class RarArchive extends Archive {
             long type = vint(), flags = vint(), extra = 0, data = 0;
             if ((flags & 1) != 0) extra = vint();
             if ((flags & 2) != 0) data = vint();
+            if (extra < 0 || data < 0) throw new IOException("Corrupt RAR archive");
             if (type == 4) throw new IOException("Encrypted archives are not supported");
             if (type == 5) break;
             if (type == 2) {
@@ -171,24 +173,30 @@ public final class RarArchive extends Archive {
                 if ((fflags & 4) != 0) vpos += 4;
                 long comp = vint();
                 vint(); // host OS
-                int nlen = (int) vint();
-                if (vpos + nlen > vbuf.length) throw new IOException("Corrupt RAR archive");
+                long nlenL = vint();
+                if (nlenL < 0 || nlenL > vbuf.length - vpos) throw new IOException("Corrupt RAR archive");
+                int nlen = (int) nlenL;
                 String name = new String(vbuf, (int) vpos, nlen, StandardCharsets.UTF_8).replace('\\', '/');
                 vpos += nlen;
+                if (extra > vbuf.length) throw new IOException("Corrupt RAR archive");
                 boolean enc = extra > 0 && hasEncryptionRecord((int) (vbuf.length - extra), vbuf.length);
                 boolean split = (flags & (0x08 | 0x10)) != 0, dir = (fflags & 1) != 0;
                 boolean stored = ((comp >> 7) & 7) == 0 && !enc;
                 if (split && !dir && org.recto.reader.util.Text.isImageName(name)) splitImage = true;
                 if (!dir && !split) entries.add(new RarEntry(name, unp, hstart + hsize, stored));
             }
-            pos = hstart + hsize + data;
+            long nextPos = hstart + hsize + data;
+            if (nextPos <= pos) throw new IOException("Corrupt RAR archive");
+            pos = nextPos;
         }
     }
 
     private boolean hasEncryptionRecord(int from, int to) throws IOException {
+        if (from < 0 || from > to) throw new IOException("Corrupt RAR archive");
         vpos = from;
         while (vpos < to) {
             long recSize = vint();
+            if (recSize <= 0 || recSize > to - vpos) throw new IOException("Corrupt RAR archive");
             long next = vpos + recSize;
             if (vint() == 1) return true;
             vpos = next;
