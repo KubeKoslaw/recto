@@ -1,104 +1,156 @@
 # Recto
 
-A minimal, fast, low-memory reader for Android for **books, comics, manga and documents**.
-It is free software (GPL-3.0-or-later) and has **no dependencies, no ads, no tracking and no
-network permission at all**.
+A small, offline reader for Android. Open a book, comic or document, read it full screen,
+and pick up where you left off. Your files stay in the folders you chose.
 
-The whole app is a ~280 KB APK. It runs on Android 5.0 and newer (API 21+) and is tested on
-Android 7.0 and Android 16.
+Recto has **no ads, tracking, accounts or internet permission**. The app uses the Android
+framework and ships without third-party runtime libraries. The release APK is about 280 KiB.
+
+**[Download the APK](https://github.com/KubeKoslaw/recto/releases/latest/download/app-release.apk)** ·
+[Release notes](https://github.com/KubeKoslaw/recto/releases) ·
+[Formats](#supported-formats) · [Build from source](#build-from-source)
+
+Android 5.0 and newer (API 21+) · English and Polish · GPL-3.0-or-later
 
 <p>
-<img src="docs/library.jpg" width="160" alt="Library">
-<img src="docs/epub-light.jpg" width="160" alt="EPUB">
-<img src="docs/epub-settings.jpg" width="160" alt="Text settings">
-<img src="docs/pdf.jpg" width="160" alt="PDF">
-<img src="docs/manga.jpg" width="160" alt="Manga">
-<img src="docs/webtoon.jpg" width="160" alt="Webtoon">
+  <a href="docs/library.jpg"><img src="docs/library.jpg" width="32%" alt="Library sorted by progress, with Alice’s Adventures in Wonderland ready to resume at 45%"></a>
+  <a href="docs/epub-settings.jpg"><img src="docs/epub-settings.jpg" width="32%" alt="Reading settings over a chapter in the Atelier theme, with serif type at 120% and 1.4 line spacing"></a>
+  <a href="docs/bookmarks.jpg"><img src="docs/bookmarks.jpg" width="32%" alt="Bookmarks in Moby-Dick showing a saved passage, a note and the Export Markdown action"></a>
 </p>
 
-## Formats
+*Cover grid, reading settings and bookmarks. Captured on an Android 14 emulator with books
+from [Project Gutenberg](https://www.gutenberg.org/). Tap a screenshot to enlarge it.*
 
-| Kind | Formats | Notes |
-|---|---|---|
-| Books | EPUB 2/3, MOBI, AZW, AZW3 (KF8), PRC, FB2, FB2.ZIP, TXT | Reflowable: themes, fonts, size, spacing, margins, hyphenation, paged or scrolling |
-| Comics & manga | CBZ/ZIP, CBR (RAR 4/5, stored), CBT/TAR, fixed-layout EPUB, JPEG/PNG/WebP/GIF/BMP/HEIF/AVIF | Paged or continuous (webtoon), left-to-right or right-to-left, `ComicInfo.xml` manga flag |
-| Documents | PDF, DOCX, ODT, Markdown, HTML | PDF via the system PDF engine. Search and links on Android 15+ |
+## Start reading
 
-## Features
+1. Download **app-release.apk** from [the latest release](https://github.com/KubeKoslaw/recto/releases/latest)
+   and open it on your Android device. If Android asks, allow your browser or file manager to install the APK.
+2. Choose **Open file** for a single book or **Add folder** for a whole shelf. On Android 11 and
+   newer, choose a subfolder such as `Download/Books` instead of the storage root or `Download` itself.
+3. Tap a cover to read. Swipe or tap an edge to turn a page. Tap the middle to show the controls.
+   When you come back, **Continue reading** opens your last book at the saved position.
 
-* Paper, Atelier and Black library themes. Switch between a compact list and a grid, with three
-  cover sizes. Thumbnails use embedded covers, first pages or the opening text of the book.
-  Added folders refresh when you open Recto or return from another app. Going straight back
-  from reading skips the scan. Pull down or choose **Rescan** to refresh manually. **Deep scan**
-  checks all levels beyond the usual ten. Tap a folder warning to grant access again. Tap **All**
-  to clear search and collection filters. **Recent** includes newly added books and recent reads.
-* "Open with" from any file manager, `content://` and `file://`.
-* Remembers the position in every book, including across font size changes and rotation
-  (the reading position is anchored to a character, so it never drifts). Bookmarks keep
-  extra positions in the same book, with a name, and jump back to them. Select text in a
-  reflowable book to highlight it and optionally add a note, keeping both quote and note. Find
-  highlights under Bookmarks and export them as Markdown.
-* Long-press a book or use the selection menu to mark books read or unread. Reset progress
-  clears the saved position and keeps bookmarks. The reader can remember text settings per book.
-* Removing a book from a watched folder hides it from the shelf across scans. Choose
-  **Restore hidden books** in the shelf menu to bring it back with its progress and notes.
-* **Reading backup** exports progress, bookmarks, notes and settings to a plain JSON file.
-  Keep it private. Add the books before restoring. Files, folder permissions and custom fonts
-  stay on the original device. Ambiguous matches are skipped. Recto also keeps the previous
-  library save locally for automatic recovery. If a save fails or exceeds 32 MiB, Recto
-  warns you and keeps the last readable copy.
-* Library sort (recent, title, author, progress), filters for new, reading, finished and favorite
-  books, custom collections, subfolder series grouping, multi-select actions and a compact list view.
-* Edit titles and authors, choose or regenerate covers, inspect file locations and find possible
-  duplicates. Folder scans update moved file locations without losing reading positions.
-* Tap left/right edge or swipe to turn pages, tap the middle for the menu; volume keys and
-  keyboard / D-pad / page keys turn pages too. Page turn animations can be switched off (e-ink).
-* Pinch or double-tap zoom with sharp re-rendering, long webtoon strips rendered in tiles.
-* **Two pages like an open book on large screens**: unfolding a foldable (e.g. Honor Magic V3,
-  Galaxy Z Fold, Pixel Fold) or using a tablet in landscape switches books, PDFs and comics to two
-  pages side by side; folding it back returns to one page, keeping the reading position. The first
-  page of a PDF / comic stays alone like a cover, landscape pages stay alone and manga pairs read
-  right to left. Setting *Two pages*: *Large screen* (default), *Off*, or *Landscape too* (also
-  phones in landscape).
-* Reading brightness can follow the system or stay at a chosen level. Settings can enable a
-  vertical brightness swipe at the left edge and opening the next numbered comic in the same
-  folder on a forward turn past the end. The reader panel controls the clock, battery, progress
-  and approximate time remaining. One custom font
-  (TTF, OTF or WOFF) can be used for reflowable books; it is copied into the app and
-  served only inside the page, with no file path exposed.
-* Reflowable books: Paper / Sepia / Atelier / Black themes, book, system or custom fonts, line spacing,
-  margins, justification, hyphenation, paged (CSS columns) or scroll mode, table of contents,
-  full-text search, internal links and footnotes with "back".
-* PDF: continuous or paged, fit width / page / auto margin-crop, table of contents (unencrypted PDFs),
-  dark mode inversion (hue-preserving), page links, search with highlights (Android 15+),
-  password-protected files (Android 15+).
-* Text encoding detection for TXT files (UTF-8/16, windows-1250/1251/1252 and others).
-* English and Polish UI.
+You can also choose **Open with → Recto** in a file manager. To add more books from the shelf, tap **+**.
 
-## Download
+## Supported formats
 
-Pre-built APKs are available on the **[Releases](https://github.com/KubeKoslaw/recto/releases/latest)** page:
-* **[apk-debug.apk](https://github.com/KubeKoslaw/recto/releases/latest/download/apk-debug.apk)** (Debug build)
-* **[app-release.apk](https://github.com/KubeKoslaw/recto/releases/latest/download/app-release.apk)** (Optimized release build)
+| Kind | Files | How they open |
+| --- | --- | --- |
+| Books | EPUB 2/3, MOBI, AZW, AZW3 (KF8), PRC, FB2, FB2.ZIP, FBZ, TXT | Adjustable text in pages or a continuous scroll. TXT encoding is detected automatically. |
+| Comics and manga | CBZ/ZIP, CBT/TAR, stored CBR/RAR 4 or 5, fixed-layout EPUB | Page by page or as a continuous strip. Recto reads the manga flag in `ComicInfo.xml`. |
+| PDF | PDF, including password-protected files on Android 15+ | Whole page, fit to width or crop blank margins. Search and page links also need Android 15+. |
+| Text documents | DOCX, ODT, Markdown, HTML, XHTML | Text reflows to the screen. Markdown supports a subset of CommonMark. Single-file HTML cannot load external styles or images. |
+| Images | JPEG, PNG, WebP, GIF, BMP, HEIF, AVIF | Open individual images directly. Decoding depends on the Android version. |
 
-## Install
+Recto cannot open DRM-protected books, split or compressed RAR comics, CB7/7z, DjVu or XPS.
+For a compressed CBR, extract the images and zip them into a CBZ. Renaming the file alone won’t convert it.
 
-Build it (below) and install `app/build/outputs/apk/release/app-release.apk`, e.g. with
-`adb install app/build/outputs/apk/release/app-release.apk`.
+## Your library
 
-## Build
+- **Find a book.** Search by title or author, filter by reading status or favorites, or sort by
+  recent activity, title, author or progress. Tap **All** to clear the search and filters.
+- **Organize a series.** Make collections or turn on **Group shelf by subfolder**. Switch between
+  a compact list and a cover grid, choose a cover size, and use Paper, Atelier or Black for the shelf.
+- **Tidy up.** Long-press a book to edit its title, author or cover, inspect its location or change
+  its reading status. **Reset progress** keeps bookmarks and notes. Use **Select books** for bulk
+  actions and **Possible duplicates** to review similar entries.
+- **Remove a book.** Removing it from the library leaves the file alone. A book from a watched
+  folder stays hidden across scans. **Restore hidden books** brings it back with its reading data.
 
-Requirements: JDK 17 or newer and the Android SDK (platform 36, build tools are fetched automatically).
+Recto checks added folders when you open the app or return from another app. Going straight back
+from the reader skips the scan. Pull down or choose **Rescan** to refresh the shelf yourself.
+
+## While you read
+
+**Books.** Jump to a chapter from **Contents**, search the full text or follow a footnote and
+press Back to return. Recto tracks your place by character when you rotate the screen or resize the type.
+
+**Text settings.** Open **View settings** to adjust type size, spacing, margins, alignment and
+hyphenation. Choose Paper, Sepia, Atelier or Black, or use **Auto** to match the app theme.
+You can import one TTF, OTF or WOFF font (up to 8 MiB). Turn on **Text settings for this book only**
+before changing a particular book.
+
+**Comics and manga.** Choose **Right to left (manga)** for reading direction or **Continuous** for
+webtoons. Pinch or double-tap to zoom. For a numbered series in one folder, enable
+**Open next comic volume at the end** to continue with a forward page turn.
+
+**PDFs.** Under **Fit**, choose **Crop** to make small print easier to read without changing the file.
+Use the contents button on supported unencrypted PDFs. Color inversion is available for night reading.
+
+**Tablets and foldables.** In paged mode, Recto shows two pages side by side when the window is large
+and wide enough. Fold the device or narrow the window to return to a single page. In PDFs and comics,
+covers and wide pages stand alone. Manga pairs read right to left. Under **Two pages (book)**, choose
+**Off** for single pages or **Landscape too** to allow spreads on landscape phones.
+
+**Controls.** Volume keys, a keyboard or a D-pad can turn pages. In **Settings**, disable animations
+for e-ink or enable **Swipe left edge for brightness**. In the reader, choose whether to show the
+clock, battery, progress and estimated reading time.
+
+## Bookmarks, highlights and notes
+
+- To save a position, tap the middle of the page and choose **⋮ → Bookmark**. Give it a name or keep the suggested one.
+- In a reflowable book, select a passage and tap **Highlight and note**. The note is optional.
+- Open **⋮ → Bookmarks** to jump to a saved place. Long-press an entry to delete it.
+- Choose **Export Markdown** there to save the book’s annotations as a readable text file.
+
+## Back up or move to another device
+
+1. On the library screen, choose **⋮ → Reading backup → Export reading data**. Keep the JSON file
+   private. It contains reading positions, bookmarks, highlighted text, notes and settings.
+2. Copy your books separately. On the new device, add the books or folders to Recto first.
+   Grant folder access again and reimport any custom font.
+3. Choose **⋮ → Reading backup → Restore reading data** and select the JSON file.
+   Restoring replaces settings and the reading data for matching books. Recto skips ambiguous matches.
+
+Recto has no internet permission. If you select a file from a cloud provider, that provider can
+fetch it for Android. Android’s own [backup rules](app/src/main/res/xml/data_extraction_rules.xml)
+also allow the library and preferences to be included in system backups and device transfers.
+
+## Troubleshooting
+
+| Problem | What to try |
+| --- | --- |
+| A book is missing | Tap **All**, then **Rescan**. For folders more than ten levels deep, choose **Deep scan**. Open standalone images and generic ZIP or TAR archives directly. |
+| A folder is unavailable | Tap the folder warning to grant access again. If a file moved, rescan or open it again from your file manager. |
+| A large comic is slow | Enable **Low memory mode for comics** in **Settings**. |
+| A PDF is missing text | On Android 8 and older, the system PDF renderer can have trouble with embedded fonts. Try the same file on a newer Android version. |
+| The library won’t save | Check free space. Recto keeps the previous save for recovery and warns if the library exceeds its 32 MiB save limit. |
+
+If the problem persists, [open an issue](https://github.com/KubeKoslaw/recto/issues/new) with the
+Recto version, Android version, file format, steps to reproduce and what you expected to see.
+Leave private books, notes and backup files out of the report.
+
+## Build from source
+
+Use a **JDK** (17 or newer, CI uses 21) and the **Android SDK** with platform 36. Set
+`ANDROID_HOME` to the SDK directory or set `sdk.dir` in `local.properties`. Run the Gradle
+wrapper from the repository root.
 
 ```sh
-echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # or set ANDROID_HOME
-./gradlew assembleRelease      # minified, signed release APK (~280 KB)
-./gradlew assembleDebug        # debug build
-./gradlew test lint            # unit tests and lint
+./gradlew check assembleDebug assembleRelease
 ```
 
-Without further setup the release APK is signed with your local debug key so it installs right away.
-To sign with your own key create `keystore.properties` (it is git-ignored):
+This runs unit tests and Android lint and builds both APKs. Use `gradlew.bat` on Windows.
+Prebuilt [debug](https://github.com/KubeKoslaw/recto/releases/latest/download/apk-debug.apk)
+and [release](https://github.com/KubeKoslaw/recto/releases/latest/download/app-release.apk) APKs are also available.
+
+| Build | Output |
+| --- | --- |
+| Debug | `app/build/outputs/apk/debug/app-debug.apk` |
+| Optimized release | `app/build/outputs/apk/release/app-release.apk` |
+
+With a device or emulator connected, install the local release build using
+`adb install app/build/outputs/apk/release/app-release.apk`.
+
+<details>
+<summary>Signing and upgrades</summary>
+
+Local release builds use the local debug key by default. Android requires the same signing key
+for updates. A self-built APK generally cannot update an installed GitHub release. Export your
+reading data before uninstalling or switching builds.
+
+To use your own key, create a git-ignored `keystore.properties` in the repository root.
+The keystore path is relative to that root.
 
 ```properties
 storeFile=release.jks
@@ -107,43 +159,40 @@ keyAlias=recto
 keyPassword=...
 ```
 
-Parser tests can also run against real files: `RECTO_SAMPLES=/path/to/samples ./gradlew test`
-(see `ArchiveTest` / `BooksTest` for the file names, e.g. Project Gutenberg EPUB / AZW3 / MOBI downloads).
+</details>
 
-## How it works
+<details>
+<summary>Optional parser tests with real books</summary>
 
-Plain Java and the Android framework only: no AndroidX, no Kotlin runtime, no native code.
+```sh
+RECTO_SAMPLES=/path/to/samples ./gradlew test
+```
 
-* **Fixed layout** (`fixed/`): `PageView` is one custom view that draws pages rendered on a single
-  background thread at exactly screen resolution. Tall pages are split into bands and zoomed views
-  get a sharp "patch" of the visible area. The bitmap cache is bounded by the device memory class
-  and prefetching never exceeds it. PDF pages come from the platform `PdfRenderer` (PDFium);
-  images use power-of-two subsampling and `BitmapRegionDecoder`.
-* **Reflowable** (`flow/`): every format is turned into HTML chapters (`EpubBook`, `MobiBook`,
-  `Fb2Book`, `OfficeBooks`, `TextBooks`) and shown one chapter at a time in a WebView paginated
-  with CSS columns (`assets/reader.js`). Content is served only through request interception: no
-  file access, no network, and book scripts are blocked by a Content-Security-Policy.
-* **Screen** (`screen/`): `Spread` decides between one and two pages from the size of the reader's
-  window in dp (shorter side at least 600 dp and close to square or landscape), so it follows
-  folding, rotation and split screen without a hinge sensor or Jetpack WindowManager. `PageView`
-  pairs pages into spreads that meet at the centre (the fold); `reader.js` lays out two CSS columns
-  per screen with the gutter in the middle.
-* **Archives** (`io/`): small ZIP (incl. ZIP64), TAR and RAR readers working with positional reads
-  on the file descriptor, so nothing is extracted or copied (streams from cloud providers are
-  copied to the cache once).
+The sample tests skip missing files. For the EPUB test, provide `alice.epub` and
+`war_and_peace.epub`. See [BooksTest](app/src/test/java/org/recto/reader/BooksTest.java) and
+[ArchiveTest](app/src/test/java/org/recto/reader/ArchiveTest.java) for the other filenames.
 
-## Limitations
+</details>
 
-* **Compressed RAR** (most CBR files are stored uncompressed and work) - RAR decompression is not
-  available under a free license. Convert such files to CBZ. **CB7 / 7z** is not supported either.
-* **DRM-protected** books (Kindle, Adobe) cannot be opened. **DjVu** and **XPS** are not supported.
-* PDF search, links and passwords need Android 15+ (that is when the system API gained them).
-  PDF tables of contents are read from unencrypted PDFs without non-deflate custom filters.
-* Android 8 and older ship an old PDF engine that may draw some PDFs without text
-  (for example ones using certain embedded LaTeX fonts). Newer Android versions are fine.
-* Android 11+ does not allow choosing the root of the storage or the `Download` folder itself
-  as a library folder; pick a subfolder (for example `Download/Books`).
+## How Recto stays small
 
-## License
+Recto uses plain Java and Android’s built-in components. There is no AndroidX, Kotlin runtime
+or bundled native rendering engine.
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). Icons are Material Design icons (Apache-2.0).
+- [Reflowable books](app/src/main/java/org/recto/reader/flow/) become HTML chapters. A WebView
+  displays one chapter at a time. [reader.js](app/src/main/assets/reader.js) lays out pages in
+  CSS columns. File access is disabled and a content security policy blocks scripts from books.
+- [PDFs and images](app/src/main/java/org/recto/reader/fixed/) share a page view. Android’s
+  `PdfRenderer` draws PDFs. A background thread renders visible areas at reading resolution,
+  splits tall pages into tiles and keeps a bounded bitmap cache.
+- [Spread](app/src/main/java/org/recto/reader/screen/Spread.java) uses the window size to decide
+  when two pages fit, so rotation, folding and split screen work without a hinge sensor.
+- [Archive readers](app/src/main/java/org/recto/reader/io/) read ZIP, ZIP64, TAR and stored RAR
+  entries directly. Recto caches a stream when the file provider cannot seek within it.
+
+## License and credits
+
+Recto is free software under the [GNU GPL version 3 or later](LICENSE).
+Material Design icons are licensed under Apache 2.0.
+[DM Sans](app/src/main/assets/fonts/DM-Sans-OFL.txt) and
+[Instrument Serif](app/src/main/assets/fonts/Instrument-Serif-OFL.txt) use the SIL Open Font License 1.1.
