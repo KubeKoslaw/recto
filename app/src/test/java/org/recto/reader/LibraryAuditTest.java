@@ -225,6 +225,9 @@ public class LibraryAuditTest {
         assertFalse(Prefs.validEntry("brightness", 1.01, false));
         assertFalse(Prefs.validEntry("brightness", 0.5, true));
         assertTrue(Prefs.validEntry("keepOn", true, false));
+        assertTrue(Prefs.validEntry("groupFolders", true, false));
+        assertTrue(Prefs.validEntry("docFit", 2, false));
+        assertFalse(Prefs.validEntry("docFit", 3, false));
         assertFalse(Prefs.validEntry("keepOn", 1, false));
         assertFalse(Prefs.validEntry("unknown", 1, false));
     }

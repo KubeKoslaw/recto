@@ -21,4 +21,7 @@ public interface PageSource extends Closeable {
 
     /** True for scanned/photographic pages (comics), false for vector documents. */
     boolean isImages();
+
+    /** Enable or disable automatic white-margin cropping (for vector documents). */
+    default void setCrop(boolean crop) {}
 }

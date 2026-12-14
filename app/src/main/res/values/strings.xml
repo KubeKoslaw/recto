@@ -217,4 +217,12 @@
     <string name="restore">Restore</string>
     <string name="library_save_failed">Could not save your library. Check free space and try again.</string>
     <string name="library_too_large">Library exceeds the 32 MB limit. Changes have not been saved.</string>
+    <string name="fit_crop">Crop</string>
+    <string name="group_folders">Group shelf by subfolder</string>
+    <string name="folder_back">Back to library</string>
+    <string name="mark_all_read">Mark all as read</string>
+    <string name="mark_all_unread">Mark all as unread</string>
+    <string name="export_notes">Export Markdown</string>
+    <string name="notes_exported">Notes exported.</string>
+    <string name="notes_export_error">Could not export notes.</string>
 </resources>

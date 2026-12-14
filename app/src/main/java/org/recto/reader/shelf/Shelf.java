@@ -1,5 +1,6 @@
 package org.recto.reader.shelf;
 
+import org.recto.reader.flow.FlowBook;
 import org.recto.reader.util.Natural;
 
 /** How the library list is narrowed and ordered. Pure, so the activity only applies the result. */
@@ -76,5 +77,29 @@ public final class Shelf {
     /** Empty authors sort last without changing the comparison of real names. */
     private static String authorKey(String s) {
         return s == null || s.isEmpty() ? "\uffff" : s;
+    }
+
+    /**
+     * Subfolder key and display name for a file inside a watched SAF tree URI, or null if the
+     * URI is not a tree document or sits directly in the watched root folder.
+     */
+    public static String[] subfolder(String uri) {
+        if (uri == null || !uri.startsWith("content://")) return null;
+        int treeSplit = uri.indexOf("/tree/");
+        int docSplit = treeSplit >= 0 ? uri.indexOf("/document/", treeSplit + 6) : -1;
+        if (docSplit < 0) return null;
+        String treeId = FlowBook.percentDecode(uri.substring(treeSplit + 6, docSplit));
+        String docId = FlowBook.percentDecode(uri.substring(docSplit + 10));
+        String rel;
+        if (docId.startsWith(treeId + "/")) rel = docId.substring(treeId.length() + 1);
+        else if (treeId.endsWith(":") && docId.startsWith(treeId)) rel = docId.substring(treeId.length());
+        else return null;
+        int lastSlash = rel.lastIndexOf('/');
+        if (lastSlash <= 0) return null;
+        String relDir = rel.substring(0, lastSlash);
+        int nameSlash = relDir.lastIndexOf('/');
+        String name = nameSlash >= 0 ? relDir.substring(nameSlash + 1) : relDir;
+        if (name.isEmpty()) return null;
+        return new String[]{uri.substring(0, docSplit) + "|" + relDir, name};
     }
 }

@@ -218,4 +218,12 @@
     <string name="restore">Przywróć</string>
     <string name="library_save_failed">Nie udało się zapisać biblioteki. Sprawdź wolne miejsce i spróbuj ponownie.</string>
     <string name="library_too_large">Biblioteka przekracza limit 32 MB. Zmiany nie zostały zapisane.</string>
+    <string name="fit_crop">Przytnij</string>
+    <string name="group_folders">Grupuj półkę według podfolderów</string>
+    <string name="folder_back">Wróć do biblioteki</string>
+    <string name="mark_all_read">Oznacz wszystkie jako przeczytane</string>
+    <string name="mark_all_unread">Oznacz wszystkie jako nieprzeczytane</string>
+    <string name="export_notes">Eksportuj Markdown</string>
+    <string name="notes_exported">Wyeksportowano notatki.</string>
+    <string name="notes_export_error">Nie udało się wyeksportować notatek.</string>
 </resources>

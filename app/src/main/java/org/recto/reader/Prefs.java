@@ -20,7 +20,7 @@ final class Prefs {
             "align", "readerTheme", "hyphens", "scroll");
     private static final List<String> FLAGS = Arrays.asList("keepOn", "volKeys", "tapZones", "anim", "fullscreen",
             "lowMem", "comicRtl", "comicFitWidth", "docFitWidth", "autoInvert", "compactLibrary", "edgeLight",
-            "nextVolume", "clock", "eta", "status", "comicStatus", "hyphens", "scroll");
+            "nextVolume", "clock", "eta", "status", "comicStatus", "hyphens", "scroll", "groupFolders");
 
     Prefs(Context c) { p = c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
 
@@ -71,7 +71,7 @@ final class Prefs {
             case "lineHeight": return 20;
             case "readerTheme": case "font": case "shelfFilter": return 4;
             case "appTheme": case "shelfSort": return 3;
-            case "coverSize": case "orientation": case "align": case "spread": return 2;
+            case "coverSize": case "orientation": case "align": case "spread": case "docFit": return 2;
             case "docMode": case "comicMode": return 1;
             default: return -1;
         }

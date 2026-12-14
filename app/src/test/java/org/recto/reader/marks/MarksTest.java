@@ -41,4 +41,18 @@ public class MarksTest {
     @Test public void readNullIsEmpty() {
         assertTrue(Marks.read(null).isEmpty());
     }
+
+    @Test public void highlightKeepsQuoteAndNoteAndExportsMarkdown() {
+        List<Marks.Mark> list = Marks.add(null, "c:0:10:0:25", "Quoted passage", "My thought", "Quoted passage", 100);
+        list = Marks.add(list, "p:3:0.0000", "Chapter 2", "", "Page 4", 200);
+        assertEquals(2, list.size());
+        assertEquals("Quoted passage", list.get(1).label);
+        assertEquals("My thought", list.get(1).note);
+
+        String md = Marks.toMarkdown("The Book", "Author Name", list);
+        assertTrue(md.contains("# The Book\n*Author Name*"));
+        assertTrue(md.contains("> Quoted passage\n\nMy thought"));
+        assertTrue(md.contains("- Chapter 2"));
+        assertTrue(md.indexOf("> Quoted passage") < md.indexOf("- Chapter 2"));
+    }
 }

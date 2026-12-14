@@ -65,7 +65,8 @@ final class ReadingBackup {
             Library.Book b = Library.Book.of(o);
             if (b.id.isEmpty() || o.getLong("opened") < 0 || !(o.getDouble("progress") >= 0 && b.progress <= 1))
                 throw new JSONException("Progress");
-            for (int option : new int[]{b.mode, b.dir, b.fit, b.invert})
+            if (b.fit < -1 || b.fit > 2) throw new JSONException("Layout");
+            for (int option : new int[]{b.mode, b.dir, b.invert})
                 if (option < -1 || option > 1) throw new JSONException("Layout");
             if (o.has("style")) Prefs.validate(o.getJSONObject("style"), true);
             if (o.has("pos")) checkPosition(o.getString("pos"));
@@ -75,7 +76,8 @@ final class ReadingBackup {
                 for (int j = 0; j < marks.length(); j++) {
                     JSONObject mark = marks.getJSONObject(j);
                     checkPosition(mark.getString("pos"));
-                    if (mark.getString("label").length() > 80) throw new JSONException("Label");
+                    if (mark.getString("label").length() > Marks.MAX_LABEL
+                            || mark.optString("note", "").length() > Marks.MAX_NOTE) throw new JSONException("Label");
                 }
                 b.marks = Marks.write(Marks.read(marks));
             }

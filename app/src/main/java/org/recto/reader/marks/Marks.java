@@ -10,16 +10,23 @@ import java.util.List;
 /** Bookmarks for one book: a short label and the same position string the reader already stores. */
 public final class Marks {
     /** Enough for a book, small enough to stay in the library file. */
-    public static final int MAX = 40;
+    public static final int MAX = 200;
+    public static final int MAX_LABEL = 240, MAX_NOTE = 500;
 
     public static final class Mark {
         public final String pos;
         public final String label;
+        public final String note;
         public final long at;
 
         public Mark(String pos, String label, long at) {
+            this(pos, label, "", at);
+        }
+
+        public Mark(String pos, String label, String note, long at) {
             this.pos = pos;
             this.label = label;
+            this.note = note == null ? "" : note;
             this.at = at;
         }
     }
@@ -34,7 +41,7 @@ public final class Marks {
             if (o == null) continue;
             String pos = o.optString("pos", "");
             if (pos.isEmpty()) continue;
-            out.add(new Mark(pos, o.optString("label", ""), o.optLong("at")));
+            out.add(new Mark(pos, o.optString("label", ""), o.optString("note", ""), o.optLong("at")));
         }
         return out;
     }
@@ -47,6 +54,7 @@ public final class Marks {
                 JSONObject o = new JSONObject();
                 o.put("pos", m.pos);
                 o.put("label", m.label);
+                if (m.note != null && !m.note.isEmpty()) o.put("note", m.note);
                 o.put("at", m.at);
                 a.put(o);
             }
@@ -61,15 +69,20 @@ public final class Marks {
      * duplicating. A blank label uses {@code fallback}, then the position itself.
      */
     public static List<Mark> add(List<Mark> marks, String pos, String label, String fallback, long at) {
+        return add(marks, pos, label, "", fallback, at);
+    }
+
+    public static List<Mark> add(List<Mark> marks, String pos, String label, String note, String fallback, long at) {
         List<Mark> out = new ArrayList<>();
         if (pos == null || pos.isEmpty()) {
             if (marks != null) out.addAll(marks);
             return out;
         }
-        String lab = clean(label);
-        if (lab.isEmpty()) lab = clean(fallback);
+        String lab = clean(label, MAX_LABEL, false);
+        if (lab.isEmpty()) lab = clean(fallback, MAX_LABEL, false);
         if (lab.isEmpty()) lab = pos;
-        out.add(new Mark(pos, lab, at));
+        String n = clean(note, MAX_NOTE, true);
+        out.add(new Mark(pos, lab, n, at));
         if (marks != null) {
             for (Mark m : marks) {
                 if (pos.equals(m.pos)) continue;
@@ -80,9 +93,30 @@ public final class Marks {
         return out;
     }
 
-    static String clean(String s) {
+    public static String toMarkdown(String title, String author, List<Mark> marks) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# ").append(title == null || title.trim().isEmpty() ? "Notes" : title.trim()).append('\n');
+        if (author != null && !author.trim().isEmpty()) sb.append('*').append(author.trim()).append("*\n");
+        if (marks == null || marks.isEmpty()) return sb.toString();
+        for (int i = marks.size() - 1; i >= 0; i--) {
+            Mark m = marks.get(i);
+            boolean highlight = m.pos != null && m.pos.split(":").length == 5;
+            String lab = m.label == null || m.label.isEmpty() ? m.pos : m.label;
+            if (highlight) {
+                sb.append("\n> ").append(lab).append('\n');
+                if (m.note != null && !m.note.isEmpty()) sb.append('\n').append(m.note).append('\n');
+            } else {
+                sb.append("\n- ").append(lab).append('\n');
+                if (m.note != null && !m.note.isEmpty()) sb.append("  ").append(m.note).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    static String clean(String s, int max, boolean keepLines) {
         if (s == null) return "";
-        String t = s.trim().replace('\n', ' ').replace('\r', ' ');
-        return t.length() > 80 ? t.substring(0, 80) : t;
+        String t = keepLines ? s.replace("\r\n", "\n").replace('\r', '\n').trim()
+                : s.trim().replace('\n', ' ').replace('\r', ' ');
+        return t.length() > max ? t.substring(0, max) : t;
     }
 }

@@ -1,5 +1,6 @@
 package org.recto.reader;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -71,12 +72,41 @@ public final class LibraryActivity extends Activity {
     private String continueId, coverBookId;
     private EditText query;
     private List<Library.Book> all = new ArrayList<>();
-    private final List<Library.Book> shown = new ArrayList<>();
+    private final List<ShelfEntry> shown = new ArrayList<>();
     private final Set<String> selected = new HashSet<>();
+    private int visibleBookCount;
+    private String activeFolder, activeFolderName;
+    private Object backCallback;
+    private View folderBar;
+    private TextView folderTitle;
     private boolean selectionMode;
     private boolean pulling, refreshing;
     private float pullX, pullY;
     private int themeApplied;
+
+    private static final class ShelfEntry {
+        final Library.Book book;
+        final String folderKey, folderName;
+        final List<Library.Book> items;
+
+        ShelfEntry(Library.Book book) {
+            this.book = book;
+            this.folderKey = null;
+            this.folderName = null;
+            this.items = null;
+        }
+
+        ShelfEntry(String folderKey, String folderName, List<Library.Book> items, Library.Book coverBook) {
+            this.book = coverBook;
+            this.folderKey = folderKey;
+            this.folderName = folderName;
+            this.items = items;
+        }
+
+        boolean isFolder() { return items != null; }
+
+        String slotId() { return items != null ? "f:" + folderKey : book.id; }
+    }
 
     @Override protected void onCreate(Bundle state) {
         prefs = new Prefs(this);
@@ -98,22 +128,31 @@ public final class LibraryActivity extends Activity {
         continueAuthor = findViewById(R.id.continueAuthor);
         continuePercent = findViewById(R.id.continuePercent);
         continueCover = findViewById(R.id.continueCover);
+        folderBar = findViewById(R.id.folderBar);
+        folderTitle = findViewById(R.id.folderTitle);
         findViewById(R.id.sort).setOnClickListener(this::sortMenu);
         query = findViewById(R.id.query);
         styleLibrary();
         board.setPick(new ShelfBoard.Pick() {
             @Override public void restoreTop(int y) { scroller.scrollTo(0, board.getTop() + y); }
 
-            @Override public void open(int index) { openBook(shown.get(index)); }
+            @Override public void open(int index) {
+                ShelfEntry e = shown.get(index);
+                if (e.isFolder()) openFolder(e);
+                else openBook(e.book);
+            }
 
             @Override public void menu(int index) {
-                bookMenu(shown.get(index));
+                ShelfEntry e = shown.get(index);
+                if (e.isFolder()) folderGroupMenu(e);
+                else bookMenu(e.book);
             }
 
             @Override public void cover(int index, String id) {
                 if (index < 0 || index >= shown.size()) return;
-                Library.Book b = shown.get(index);
-                if (!id.equals(b.id)) return;
+                ShelfEntry e = shown.get(index);
+                if (!id.equals(e.slotId())) return;
+                Library.Book b = e.book;
                 Bitmap cached = Covers.cached(b.coverKey());
                 if (cached != null) {
                     board.setCover(id, cached);
@@ -126,7 +165,8 @@ public final class LibraryActivity extends Activity {
 
             @Override public void select(int index) {
                 if (index < 0 || index >= shown.size()) return;
-                toggleSelection(shown.get(index).id);
+                ShelfEntry e = shown.get(index);
+                if (!e.isFolder()) toggleSelection(e.book.id);
             }
         });
         findViewById(R.id.open).setOnClickListener(v -> {
@@ -165,6 +205,10 @@ public final class LibraryActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            Compat.V33.unregisterBack(this, backCallback);
+            backCallback = null;
+        }
         bg.shutdown();
         super.onDestroy();
     }
@@ -221,6 +265,11 @@ public final class LibraryActivity extends Activity {
         Chrome.icon(this, findViewById(R.id.filter), palette);
         Chrome.icon(this, findViewById(R.id.menu), palette);
         Chrome.icon(this, findViewById(R.id.layoutToggle), palette);
+        ImageButton folderBack = findViewById(R.id.folderBack);
+        Chrome.icon(this, folderBack, palette);
+        folderBack.setOnClickListener(v -> exitFolder());
+        folderTitle.setTypeface(Typefaces.medium(this));
+        folderTitle.setTextColor(palette.text);
         board.setNight(palette.night);
         updateLayout();
         ImageButton add = findViewById(R.id.open);
@@ -330,17 +379,80 @@ public final class LibraryActivity extends Activity {
         String q = query.getVisibility() == View.VISIBLE ? query.getText().toString().trim().toLowerCase(Locale.getDefault()) : "";
         String collection = prefs.s("shelfCollection", "");
         int mode = Shelf.filter(prefs.shelfFilter());
-        shown.clear();
+        List<Library.Book> matched = new ArrayList<>();
         for (Library.Book b : all) {
             if (!Shelf.visible(mode, b.opened, b.progress, b.favorite)) continue;
             if (!collection.isEmpty() && !b.inCollection(collection)) continue;
             if (q.isEmpty() || (b.title != null && b.title.toLowerCase(Locale.getDefault()).contains(q))
-                    || (b.author != null && b.author.toLowerCase(Locale.getDefault()).contains(q))) shown.add(b);
+                    || (b.author != null && b.author.toLowerCase(Locale.getDefault()).contains(q))) matched.add(b);
         }
+        List<Library.Book> displayBooks = matched;
+        if (!prefs.b("groupFolders", true) && activeFolder != null) {
+            activeFolder = activeFolderName = null;
+            updateBack();
+        }
+        if (activeFolder != null) {
+            List<Library.Book> inFolder = new ArrayList<>();
+            for (Library.Book b : matched) {
+                String[] sf = Shelf.subfolder(b.uri);
+                if (sf != null && activeFolder.equals(sf[0])) inFolder.add(b);
+            }
+            if (inFolder.isEmpty()) {
+                activeFolder = activeFolderName = null;
+                updateBack();
+            } else {
+                displayBooks = inFolder;
+            }
+        }
+        folderBar.setVisibility(activeFolder != null ? View.VISIBLE : View.GONE);
+        if (activeFolderName != null) folderTitle.setText(activeFolderName);
+
+        shown.clear();
+        visibleBookCount = displayBooks.size();
+        boolean group = prefs.b("groupFolders", true) && activeFolder == null && q.isEmpty() && !selectionMode;
+        if (group) {
+            java.util.Map<String, List<Library.Book>> groups = new java.util.LinkedHashMap<>();
+            java.util.Map<String, String> names = new java.util.HashMap<>();
+            for (Library.Book b : displayBooks) {
+                if (!b.folder) continue;
+                String[] sf = Shelf.subfolder(b.uri);
+                if (sf == null) continue;
+                List<Library.Book> bucket = groups.get(sf[0]);
+                if (bucket == null) {
+                    bucket = new ArrayList<>();
+                    groups.put(sf[0], bucket);
+                }
+                bucket.add(b);
+                names.put(sf[0], sf[1]);
+            }
+            Set<String> emitted = new HashSet<>();
+            for (Library.Book b : displayBooks) {
+                String[] sf = b.folder ? Shelf.subfolder(b.uri) : null;
+                List<Library.Book> list = sf != null ? groups.get(sf[0]) : null;
+                if (list != null && list.size() >= 2) {
+                    if (emitted.add(sf[0])) {
+                        shown.add(new ShelfEntry(sf[0], names.get(sf[0]), list, pickCoverBook(list)));
+                    }
+                } else {
+                    shown.add(new ShelfEntry(b));
+                }
+            }
+        } else {
+            for (Library.Book b : displayBooks) shown.add(new ShelfEntry(b));
+        }
+
         List<ShelfBoard.Slot> slots = new ArrayList<>(shown.size());
-        for (Library.Book b : shown) {
-            String author = b.author == null || b.author.isEmpty() ? b.format : b.author;
-            slots.add(new ShelfBoard.Slot(b.id, b.title, author, b.opened > 0 ? b.progress : 0f));
+        for (ShelfEntry e : shown) {
+            if (e.isFolder()) {
+                float sum = 0f;
+                for (Library.Book b : e.items) sum += b.opened > 0 ? b.progress : 0f;
+                String sub = getResources().getQuantityString(R.plurals.books_count, e.items.size(), e.items.size());
+                slots.add(new ShelfBoard.Slot(e.slotId(), e.folderName, sub, sum / e.items.size(), true));
+            } else {
+                Library.Book b = e.book;
+                String author = b.author == null || b.author.isEmpty() ? b.format : b.author;
+                slots.add(new ShelfBoard.Slot(b.id, b.title, author, b.opened > 0 ? b.progress : 0f));
+            }
         }
         board.setMotion(prefs.animations());
         board.setSlots(slots);
@@ -356,6 +468,80 @@ public final class LibraryActivity extends Activity {
         findViewById(R.id.open).setVisibility(noBooks ? View.GONE : View.VISIBLE);
         findViewById(R.id.filter).setVisibility(noBooks && query.getVisibility() != View.VISIBLE ? View.GONE : View.VISIBLE);
         updateSelectionHeader();
+    }
+
+    private static Library.Book pickCoverBook(List<Library.Book> list) {
+        Library.Book best = null;
+        for (Library.Book b : list) {
+            if (b.opened > 0 && b.progress < Shelf.FINISHED && (best == null || b.opened > best.opened)) best = b;
+        }
+        if (best != null) return best;
+        best = list.get(0);
+        for (int i = 1; i < list.size(); i++) {
+            Library.Book b = list.get(i);
+            String ta = best.title == null ? "" : best.title, tb = b.title == null ? "" : b.title;
+            if (org.recto.reader.util.Natural.cmp(tb, ta) < 0) best = b;
+        }
+        return best;
+    }
+
+    private void openFolder(ShelfEntry e) {
+        activeFolder = e.folderKey;
+        activeFolderName = e.folderName;
+        scroller.scrollTo(0, 0);
+        filter();
+        updateBack();
+    }
+
+    private void exitFolder() {
+        if (activeFolder == null) return;
+        activeFolder = activeFolderName = null;
+        scroller.scrollTo(0, 0);
+        filter();
+        updateBack();
+    }
+
+    @SuppressLint("GestureBackNavigation")
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (activeFolder != null) exitFolder();
+        else super.onBackPressed();
+    }
+
+    private void updateBack() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        boolean need = activeFolder != null;
+        if (need && backCallback == null) {
+            backCallback = Compat.V33.registerBack(this, this::exitFolder);
+        } else if (!need && backCallback != null) {
+            Compat.V33.unregisterBack(this, backCallback);
+            backCallback = null;
+        }
+    }
+
+    private void folderGroupMenu(ShelfEntry group) {
+        String[] items = {
+                getString(R.string.open),
+                getString(R.string.mark_all_read),
+                getString(R.string.mark_all_unread),
+                getString(R.string.add_to_collection)
+        };
+        dialog().setTitle(group.folderName).setItems(items, (d, which) -> {
+            if (which == 0) {
+                openFolder(group);
+            } else if (which == 1 || which == 2) {
+                long now = System.currentTimeMillis();
+                library.edit(() -> {
+                    for (Library.Book b : group.items) {
+                        b.opened = which == 1 ? now : 0;
+                        b.progress = which == 1 ? 1f : 0f;
+                    }
+                });
+                reload();
+            } else {
+                chooseCollection(group.items);
+            }
+        }).show();
     }
 
     private void buildShelf() {
@@ -381,6 +567,8 @@ public final class LibraryActivity extends Activity {
             prefs.put(key, value);
             if (value == Shelf.FILTER_ALL) {
                 prefs.put("shelfCollection", "");
+                activeFolder = activeFolderName = null;
+                updateBack();
                 if (query.getVisibility() == View.VISIBLE) toggleFilter();
                 scroller.scrollTo(0, 0);
             }
@@ -408,12 +596,12 @@ public final class LibraryActivity extends Activity {
 
     private void updateSelectionHeader() {
         TextView subtitle = findViewById(R.id.librarySubtitle);
-        int count = selectionMode ? selected.size() : shown.size();
+        int count = selectionMode ? selected.size() : visibleBookCount;
         librarySummary.setText(getResources().getQuantityString(
                 selectionMode ? R.plurals.selected_count : R.plurals.books_count, count, count));
         findViewById(R.id.open).setContentDescription(getString(selectionMode ? R.string.cancel_selection : R.string.add_books));
         subtitle.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
-        continueCard.setVisibility(continueBook != null && !selectionMode && query.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE);
+        continueCard.setVisibility(continueBook != null && !selectionMode && activeFolder == null && query.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE);
         findViewById(R.id.open).setRotation(selectionMode ? 45 : 0);
         board.setSelection(selected, selectionMode);
     }
@@ -620,11 +808,7 @@ public final class LibraryActivity extends Activity {
         });
         organise.setOnClickListener(v -> {
             bookDialog.dismiss();
-            selected.clear();
-            selected.add(b.id);
-            selectionMode = true;
-            updateSelectionHeader();
-            chooseCollection();
+            chooseCollection(java.util.Collections.singletonList(b));
         });
         editMetadata.setOnClickListener(v -> {
             bookDialog.dismiss();
@@ -798,7 +982,7 @@ public final class LibraryActivity extends Activity {
                     message = getString(R.string.scan_result, result.found, result.added);
                 if (result.moved > 0 && result.added == 0)
                     message = getResources().getQuantityString(R.plurals.moved_count, result.moved, result.moved);
-                if (message != null && shown.size() < all.size()) message += " " + getString(R.string.scan_filtered);
+                if (message != null && visibleBookCount < all.size()) message += " " + getString(R.string.scan_filtered);
                 if (request != Scan.AUTO && !complete.containsAll(roots))
                     message = getString(unreadable.isEmpty() ? R.string.scan_partial : R.string.scan_unreadable);
                 if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
@@ -1059,7 +1243,7 @@ public final class LibraryActivity extends Activity {
         if (shown.isEmpty()) return;
         selectionMode = true;
         selected.clear();
-        updateSelectionHeader();
+        filter();
     }
 
     private void toggleSelection(String id) {
@@ -1072,7 +1256,7 @@ public final class LibraryActivity extends Activity {
         if (!selectionMode) return;
         selectionMode = false;
         selected.clear();
-        updateSelectionHeader();
+        filter();
     }
 
     private boolean hasSelection() {
@@ -1090,7 +1274,13 @@ public final class LibraryActivity extends Activity {
         m.getMenu().add(0, 4, 3, R.string.cancel_selection);
         m.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
-                case 1: if (hasSelection()) chooseCollection(); break;
+                case 1:
+                    if (hasSelection()) {
+                        List<Library.Book> targets = new ArrayList<>();
+                        for (Library.Book b : all) if (selected.contains(b.id)) targets.add(b);
+                        chooseCollection(targets);
+                    }
+                    break;
                 case 2: if (hasSelection()) favoriteSelected(); break;
                 case 3: if (hasSelection()) removeSelected(); break;
                 case 5:
@@ -1201,24 +1391,24 @@ public final class LibraryActivity extends Activity {
         });
     }
 
-    private void chooseCollection() {
+    private void chooseCollection(List<Library.Book> targets) {
         List<String> names = collections();
         if (names.isEmpty()) {
-            createCollection(this::assignSelection);
+            createCollection(name -> assignCollection(targets, name));
             return;
         }
         String[] items = new String[names.size() + 1];
         for (int i = 0; i < names.size(); i++) items[i] = names.get(i);
         items[names.size()] = getString(R.string.collection_new);
         dialog().setTitle(R.string.add_to_collection).setItems(items, (d, which) -> {
-            if (which == names.size()) createCollection(this::assignSelection);
-            else assignSelection(names.get(which));
+            if (which == names.size()) createCollection(name -> assignCollection(targets, name));
+            else assignCollection(targets, names.get(which));
         }).show();
     }
 
-    private void assignSelection(String name) {
+    private void assignCollection(List<Library.Book> targets, String name) {
         library.edit(() -> {
-            for (Library.Book b : all) if (selected.contains(b.id)) b.setCollection(name, true);
+            for (Library.Book b : targets) b.setCollection(name, true);
         });
         exitSelection();
         buildShelf();
@@ -1294,6 +1484,7 @@ public final class LibraryActivity extends Activity {
                 R.string.theme_system, R.string.theme_light, R.string.theme_dark, R.string.theme_black);
         settingChoices(box, R.string.cover_size, "coverSize", 1,
                 R.string.size_small, R.string.size_medium, R.string.size_large);
+        addSwitch(box, R.string.group_folders, "groupFolders", true);
         addSwitch(box, R.string.edge_light, "edgeLight", false);
         addSwitch(box, R.string.next_volume, "nextVolume", false);
         addSwitch(box, R.string.keep_screen_on, "keepOn", true);
@@ -1308,7 +1499,10 @@ public final class LibraryActivity extends Activity {
         dialog().setTitle(R.string.settings).setView(sv)
                 .setPositiveButton(android.R.string.ok, null).setOnDismissListener(d -> {
                     if (prefs.appTheme() != themeApplied) recreate();
-                    else updateLayout();
+                    else {
+                        updateLayout();
+                        filter();
+                    }
                 }).show();
     }
 

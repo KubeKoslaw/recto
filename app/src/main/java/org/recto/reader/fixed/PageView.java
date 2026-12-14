@@ -80,7 +80,7 @@ public final class PageView extends View {
     private int spreadMode = Spread.OFF;
     private boolean spread;
 
-    private boolean continuous, rtl, fitWidth, animate = true, tapZones = true, lowMem;
+    private boolean continuous, rtl, fitWidth, crop, animate = true, tapZones = true, lowMem;
     private int bg = Color.BLACK;
     private float gapUnits;
 
@@ -104,6 +104,7 @@ public final class PageView extends View {
     private final Set<Long> wanted = new HashSet<>();
     private long wantedBytes;
     private long cacheBytes;
+    private int renderGen;
     private final long cacheLimit;
     private final RectF tmp = new RectF(), tmp2 = new RectF();
 
@@ -123,18 +124,19 @@ public final class PageView extends View {
 
     private static final class Job {
         static final int BASE = 0, PATCH = 1, SIZES = 2;
-        final int type, page, to;
+        final int type, page, to, gen;
         final float scale;
         final Rect region;
         final long key;
 
-        Job(int type, int page, int to, float scale, Rect region, long key) {
+        Job(int type, int page, int to, float scale, Rect region, long key, int gen) {
             this.type = type;
             this.page = page;
             this.to = to;
             this.scale = scale;
             this.region = region;
             this.key = key;
+            this.gen = gen;
         }
     }
 
@@ -169,7 +171,9 @@ public final class PageView extends View {
             ph[i] = firstH;
         }
         cur = clampPage(page);
-        if (count > 0) known[cur] = true;
+        renderGen++;
+        s.setCrop(crop);
+        if (count > 0) known[cur] = !crop;
         gapUnits = s.isImages() ? 0 : 0.012f;
         computeSpreads();
         worker = new Worker();
@@ -178,14 +182,26 @@ public final class PageView extends View {
         relayout(cur, offset);
     }
 
-    public void setOptions(boolean continuous, boolean rtl, boolean fitWidth, boolean invert, boolean animate,
+    public void setOptions(boolean continuous, boolean rtl, boolean fitWidth, boolean crop, boolean invert, boolean animate,
                            boolean tapZones, boolean lowMemory, int background) {
         int page = cur;
         float off = continuous ? pageOffset() : 0;
-        boolean layoutChanged = this.continuous != continuous || this.fitWidth != fitWidth;
+        boolean layoutChanged = this.continuous != continuous || this.fitWidth != fitWidth || this.crop != crop;
         this.continuous = continuous;
         this.rtl = rtl;
         this.fitWidth = fitWidth;
+        if (this.crop != crop) {
+            this.crop = crop;
+            renderGen++;
+            if (src != null) {
+                src.setCrop(crop);
+                clearCache();
+                java.util.Arrays.fill(known, false);
+                java.util.Arrays.fill(sizeFails, 0);
+            }
+            highlightPage = -1;
+            highlights = null;
+        }
         this.animate = animate;
         this.tapZones = tapZones;
         this.bg = background;
@@ -984,7 +1000,7 @@ public final class PageView extends View {
             if ((have != null && Math.abs(have.scale - bs) < bs * 0.002f) || inflight.contains(key) || failed.contains(key)) continue;
             Long retry = retryAt.get(key);
             if (retry != null && android.os.SystemClock.uptimeMillis() < retry) continue;
-            jobs.add(new Job(Job.BASE, i, 0, bs, new Rect(0, top, w, bottom), key));
+            jobs.add(new Job(Job.BASE, i, 0, bs, new Rect(0, top, w, bottom), key, renderGen));
         }
     }
 
@@ -998,7 +1014,7 @@ public final class PageView extends View {
         for (Tile t : patches)
             if (t.page == i && Math.abs(t.scale - s) < s * 0.002f && t.region.contains(region)) return;
         if (inflight.contains(patchKey(i))) return;
-        jobs.add(new Job(Job.PATCH, i, 0, s, region, patchKey(i)));
+        jobs.add(new Job(Job.PATCH, i, 0, s, region, patchKey(i), renderGen));
     }
 
     private void schedule() {
@@ -1061,7 +1077,7 @@ public final class PageView extends View {
         if (from >= 0 && !inflight.contains(-1L)) {
             int to = from;
             while (to < count && to < from + 16 && !known[to]) to++;
-            jobs.add(new Job(Job.SIZES, from, to, 0, null, -1L));
+            jobs.add(new Job(Job.SIZES, from, to, 0, null, -1L, renderGen));
         }
         jobs = worker.post(jobs);
     }
@@ -1220,6 +1236,12 @@ public final class PageView extends View {
                 final boolean fe = error, fo = oom;
                 final Job fj = j;
                 ui.post(() -> {
+                    if (fj.gen != renderGen) {
+                        inflight.remove(fj.key);
+                        if (fb != null) recycle(fb);
+                        schedule();
+                        return;
+                    }
                     if (fj.type == Job.SIZES && fs != null) {
                         // Retry a failed probe a few times, then keep the placeholder size.
                         for (int k = 0; k * 2 < fs.length; k++) {

@@ -323,7 +323,7 @@
     prefix.selectNodeContents(body());
     prefix.setEnd(r.startContainer, r.startOffset);
     var start = prefix.toString().length;
-    return [start, start + r.toString().length, s.toString().slice(0, 80)];
+    return [start, start + r.toString().length, s.toString().slice(0, 240)];
   };
 
   R.notes = function (ranges) {

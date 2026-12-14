@@ -51,4 +51,23 @@ public class ShelfTest {
         assertEquals(2, Shelf.listColumns(730, 1));
         assertEquals(1, Shelf.listColumns(730, 1.5f));
     }
+
+    @Test public void extractsSubfolderKeysFromTreeUris() {
+        org.junit.Assert.assertNull(Shelf.subfolder(null));
+        org.junit.Assert.assertNull(Shelf.subfolder("content://books/document/single.epub"));
+        org.junit.Assert.assertNull(Shelf.subfolder(
+                "content://com.android.externalstorage.documents/tree/primary%3ABooks/document/primary%3ABooks%2FBook.epub"));
+
+        String[] one = Shelf.subfolder(
+                "content://com.android.externalstorage.documents/tree/primary%3ABooks/document/primary%3ABooks%2FManga%20Vol%2F01.cbz");
+        org.junit.Assert.assertNotNull(one);
+        assertEquals("content://com.android.externalstorage.documents/tree/primary%3ABooks|Manga Vol", one[0]);
+        assertEquals("Manga Vol", one[1]);
+
+        String[] nested = Shelf.subfolder(
+                "content://com.android.externalstorage.documents/tree/1234%3A/document/1234%3AComics%2F%C5%BB%C3%B3%C5%82%C4%87%2F02.cbz");
+        org.junit.Assert.assertNotNull(nested);
+        assertEquals("content://com.android.externalstorage.documents/tree/1234%3A|Comics/Żółć", nested[0]);
+        assertEquals("Żółć", nested[1]);
+    }
 }

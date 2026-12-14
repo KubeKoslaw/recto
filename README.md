@@ -36,7 +36,8 @@ Android 7.0 and Android 16.
 * Remembers the position in every book, including across font size changes and rotation
   (the reading position is anchored to a character, so it never drifts). Bookmarks keep
   extra positions in the same book, with a name, and jump back to them. Select text in a
-  reflowable book to highlight it and optionally add a note. Find it again under Bookmarks.
+  reflowable book to highlight it and optionally add a note, keeping both quote and note. Find
+  highlights under Bookmarks and export them as Markdown.
 * Long-press a book or use the selection menu to mark books read or unread. Reset progress
   clears the saved position and keeps bookmarks. The reader can remember text settings per book.
 * Removing a book from a watched folder hides it from the shelf across scans. Choose
@@ -47,7 +48,7 @@ Android 7.0 and Android 16.
   library save locally for automatic recovery. If a save fails or exceeds 32 MiB, Recto
   warns you and keeps the last readable copy.
 * Library sort (recent, title, author, progress), filters for new, reading, finished and favorite
-  books, custom collections, multi-select actions and a compact list view.
+  books, custom collections, subfolder series grouping, multi-select actions and a compact list view.
 * Edit titles and authors, choose or regenerate covers, inspect file locations and find possible
   duplicates. Folder scans update moved file locations without losing reading positions.
 * Tap left/right edge or swipe to turn pages, tap the middle for the menu; volume keys and
@@ -68,8 +69,9 @@ Android 7.0 and Android 16.
 * Reflowable books: Paper / Sepia / Atelier / Black themes, book, system or custom fonts, line spacing,
   margins, justification, hyphenation, paged (CSS columns) or scroll mode, table of contents,
   full-text search, internal links and footnotes with "back".
-* PDF: continuous or paged, fit width / page, dark mode inversion (hue-preserving), page links,
-  search with highlights (Android 15+), password-protected files (Android 15+).
+* PDF: continuous or paged, fit width / page / auto margin-crop, table of contents (unencrypted PDFs),
+  dark mode inversion (hue-preserving), page links, search with highlights (Android 15+),
+  password-protected files (Android 15+).
 * Text encoding detection for TXT files (UTF-8/16, windows-1250/1251/1252 and others).
 * English and Polish UI.
 
@@ -136,7 +138,7 @@ Plain Java and the Android framework only: no AndroidX, no Kotlin runtime, no na
   available under a free license. Convert such files to CBZ. **CB7 / 7z** is not supported either.
 * **DRM-protected** books (Kindle, Adobe) cannot be opened. **DjVu** and **XPS** are not supported.
 * PDF search, links and passwords need Android 15+ (that is when the system API gained them).
-  PDF tables of contents are not exposed by the system API.
+  PDF tables of contents are read from unencrypted PDFs without non-deflate custom filters.
 * Android 8 and older ship an old PDF engine that may draw some PDFs without text
   (for example ones using certain embedded LaTeX fonts). Newer Android versions are fine.
 * Android 11+ does not allow choosing the root of the storage or the `Download` folder itself

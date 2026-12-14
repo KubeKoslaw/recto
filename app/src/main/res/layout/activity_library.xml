@@ -181,6 +181,32 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/folderBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="16dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <ImageButton
+                        android:id="@+id/folderBack"
+                        style="@style/BarButton"
+                        android:contentDescription="@string/folder_back"
+                        android:src="@drawable/ic_back" />
+
+                    <TextView
+                        android:id="@+id/folderTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textSize="17sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/shelfHeader"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

@@ -28,6 +28,7 @@ public final class ShelfBoard extends View {
     public static final class Slot {
         public final String id, title, author;
         public final float progress;
+        public final boolean folder;
         Bitmap cover;
         String firstLine, secondLine, byline, percent;
         float percentWidth;
@@ -36,10 +37,15 @@ public final class ShelfBoard extends View {
         final Rect box = new Rect(), coverBox = new Rect();
 
         public Slot(String id, String title, String author, float progress) {
+            this(id, title, author, progress, false);
+        }
+
+        public Slot(String id, String title, String author, float progress, boolean folder) {
             this.id = id;
             this.title = title;
             this.author = author;
             this.progress = progress;
+            this.folder = folder;
         }
     }
 
@@ -269,6 +275,7 @@ public final class ShelfBoard extends View {
         float d = getResources().getDisplayMetrics().density;
         body.set(s.coverBox);
         if (motion && i == pressed) body.offset(0, -5 * d);
+        if (s.folder) drawStack(c, body, 3 * d, 4 * d);
         drawCover(c, body, s.cover);
         float textTop = s.coverBox.bottom + 9 * d;
         measureLabel(s, d);
@@ -283,6 +290,7 @@ public final class ShelfBoard extends View {
         Slot s = slots.get(i);
         float d = getResources().getDisplayMetrics().density;
         body.set(s.coverBox);
+        if (s.folder) drawStack(c, body, 2 * d, 2 * d);
         drawCover(c, body, s.cover);
         float left = s.coverBox.right + 12 * d;
         measureLabel(s, d);
@@ -297,6 +305,21 @@ public final class ShelfBoard extends View {
         titlePaint.setTextAlign(Paint.Align.CENTER);
         authorPaint.setTextAlign(Paint.Align.CENTER);
         drawSelection(c, s);
+    }
+
+    private void drawStack(Canvas c, RectF bounds, float dx, float r) {
+        for (int k = 2; k >= 1; k--) {
+            coverFrame.set(bounds);
+            coverFrame.offset(k * dx, -k * dx);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(palette.surfaceAlt);
+            c.drawRoundRect(coverFrame, r, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, dx * 0.4f));
+            paint.setColor(palette.outline);
+            c.drawRoundRect(coverFrame, r, r, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
     }
 
     private void drawCover(Canvas c, RectF bounds, Bitmap cover) {

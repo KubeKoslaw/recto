@@ -43,6 +43,7 @@ import android.widget.Toast;
 
 import org.recto.reader.fixed.PageView;
 import org.recto.reader.fixed.PdfSource;
+import org.recto.reader.fixed.PdfToc;
 import org.recto.reader.flow.FlowBook;
 import org.recto.reader.flow.FlowView;
 import org.recto.reader.flow.UserFont;
@@ -65,7 +66,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Shows one document: fixed pages ({@link PageView}) or reflowable text ({@link FlowView}). */
 public final class ReaderActivity extends Activity implements PageView.Listener, FlowView.Listener {
     private static final int MODE_PAGED = 0, MODE_CONTINUOUS = 1;
-    private static final int REQ_STORAGE = 7, REQ_FONT = 8;
+    private static final int REQ_STORAGE = 7, REQ_FONT = 8, REQ_EXPORT_NOTES = 9;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
@@ -431,6 +432,26 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == REQ_EXPORT_NOTES) {
+            if (result == RESULT_OK && data != null && data.getData() != null && entry != null) {
+                final Uri target = data.getData();
+                final String md = Marks.toMarkdown(entry.title, entry.author, Marks.read(entry.marks));
+                bg.execute(() -> {
+                    boolean ok = false;
+                    try (java.io.OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+                        if (out != null) {
+                            out.write(md.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                            ok = true;
+                        }
+                    } catch (Exception ignored) {}
+                    final boolean saved = ok;
+                    handler.post(() -> {
+                        if (!destroyed) Toast.makeText(this, saved ? R.string.notes_exported : R.string.notes_export_error, Toast.LENGTH_SHORT).show();
+                    });
+                });
+            }
+            return;
+        }
         if (request != REQ_FONT) return;
         if (result != RESULT_OK || data == null || data.getData() == null) {
             if (panelVisible()) buildPanel();
@@ -561,7 +582,8 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         else showFlow(d);
         boolean rtl = flowView != null ? d.book.rtl : fixedRtl();
         seek.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        findViewById(R.id.toc).setVisibility(flowView != null ? View.VISIBLE : View.GONE);
+        boolean hasToc = flowView != null || (d.pdfToc != null && !d.pdfToc.isEmpty());
+        findViewById(R.id.toc).setVisibility(hasToc ? View.VISIBLE : View.GONE);
         boolean search = flowView != null || (d.pages instanceof PdfSource && PdfSource.canSearch());
         findViewById(R.id.search).setVisibility(search ? View.VISIBLE : View.GONE);
         applyChrome();
@@ -631,7 +653,9 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         Palette fixed = new Palette(dark);
         int bg = comic ? Color.BLACK : (dark ? fixed.surface : fixed.surfaceAlt);
         root.setBackgroundColor(comic ? Color.BLACK : fixed.background);
-        pageView.setOptions(fixedMode() == MODE_CONTINUOUS, fixedRtl(), fixedWidth(), invert, prefs.animations(), prefs.tapZones(), prefs.lowMemory(), bg);
+        int fit = fixedFit();
+        boolean crop = !comic && fit == 2;
+        pageView.setOptions(fixedMode() == MODE_CONTINUOUS, fixedRtl(), fit == 1, crop, invert, prefs.animations(), prefs.tapZones(), prefs.lowMemory(), bg);
         pageView.setSpreadMode(prefs.spread());
         if (!comic) status.setTextColor(fixed.muted);
     }
@@ -640,8 +664,10 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         return entry.mode >= 0 ? entry.mode : doc.comic ? prefs.i("comicMode", MODE_PAGED) : prefs.i("docMode", MODE_CONTINUOUS);
     }
 
-    private boolean fixedWidth() {
-        return entry.fit >= 0 ? entry.fit == 1 : prefs.b(doc.comic ? "comicFitWidth" : "docFitWidth", false);
+    private int fixedFit() {
+        if (entry.fit >= 0) return doc.comic && entry.fit == 2 ? 1 : entry.fit;
+        if (doc.comic) return prefs.b("comicFitWidth", false) ? 1 : 0;
+        return prefs.i("docFit", prefs.b("docFitWidth", false) ? 1 : 0);
     }
 
     private boolean fixedInvert() {
@@ -1158,7 +1184,16 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
                 applyFixedOptions();
                 seek.setLayoutDirection(i == 1 ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
             });
-            choices(R.string.fit, new int[]{R.string.fit_page, R.string.fit_width}, fixedWidth() ? 1 : 0, i -> { entry.fit = i; applyFixedOptions(); });
+            if (comic) {
+                choices(R.string.fit, new int[]{R.string.fit_page, R.string.fit_width}, fixedFit(), i -> { entry.fit = i; applyFixedOptions(); });
+            } else {
+                choices(R.string.fit, new int[]{R.string.fit_page, R.string.fit_width, R.string.fit_crop}, fixedFit(), i -> {
+                    entry.fit = i;
+                    pdfLinks.clear();
+                    applyFixedOptions();
+                    loadLinks(pageView.getPage());
+                });
+            }
             choices(R.string.colors, new int[]{R.string.colors_normal, R.string.colors_invert}, fixedInvert() ? 1 : 0, i -> { entry.invert = i; applyFixedOptions(); });
             TextView def = new TextView(this);
             def.setText(comic ? R.string.default_comics : R.string.default_docs);
@@ -1170,7 +1205,10 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             def.setOnClickListener(v -> {
                 String k = comic ? "comic" : "doc";
                 if (entry.mode >= 0) prefs.put(k + "Mode", entry.mode);
-                if (entry.fit >= 0) prefs.put(k + "FitWidth", entry.fit == 1);
+                if (entry.fit >= 0) {
+                    if (!comic) prefs.put("docFit", entry.fit);
+                    prefs.put(k + "FitWidth", entry.fit == 1);
+                }
                 if (comic && entry.dir >= 0) prefs.put("comicRtl", entry.dir == 1);
                 Toast.makeText(this, R.string.saved, Toast.LENGTH_SHORT).show();
             });
@@ -1371,10 +1409,15 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         }
         AlertDialog.Builder b = dialog();
         EditText input = new EditText(b.getContext());
-        input.setSingleLine(true);
+        if (note) {
+            input.setMaxLines(4);
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(Marks.MAX_NOTE)});
+        } else {
+            input.setSingleLine(true);
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(Marks.MAX_LABEL)});
+            input.setText(auto);
+        }
         input.setHint(note ? R.string.note_optional : R.string.bookmark_name);
-        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
-        if (!note) input.setText(auto);
         input.setSelection(input.getText().length());
         FrameLayout box = new FrameLayout(b.getContext());
         box.setPadding(dp(20), dp(8), dp(20), 0);
@@ -1383,7 +1426,9 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         AlertDialog d = b.setTitle(note ? R.string.highlight_note : R.string.bookmark).setView(box)
                 .setPositiveButton(android.R.string.ok, (dlg, w) -> {
                     String text = input.getText().toString();
-                    library.edit(() -> entry.marks = Marks.write(Marks.add(existing, pos, text, auto, System.currentTimeMillis())),
+                    library.edit(() -> entry.marks = Marks.write(note
+                                    ? Marks.add(existing, pos, auto, text, auto, System.currentTimeMillis())
+                                    : Marks.add(existing, pos, text, "", auto, System.currentTimeMillis())),
                             getString(R.string.bookmark_added));
                     if (flowView != null) flowView.setMarks(entry.marks);
                 })
@@ -1403,7 +1448,9 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         final ListView list = new ListView(b.getContext());
         final ArrayAdapter<String> adapter = new ArrayAdapter<>(b.getContext(), android.R.layout.simple_list_item_1, labels(marks));
         list.setAdapter(adapter);
-        final AlertDialog d = b.setTitle(R.string.bookmarks).setView(list).setNegativeButton(android.R.string.cancel, null).create();
+        final AlertDialog d = b.setTitle(R.string.bookmarks).setView(list)
+                .setNeutralButton(R.string.export_notes, (dlg, w) -> exportNotes())
+                .setNegativeButton(android.R.string.cancel, null).create();
         list.setOnItemClickListener((p, v, pos, id) -> {
             jump(marks.get(pos).pos);
             d.dismiss();
@@ -1427,11 +1474,26 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
         d.show();
     }
 
+    private void exportNotes() {
+        if (entry == null) return;
+        String base = entry.title == null || entry.title.trim().isEmpty() ? "notes"
+                : entry.title.trim().replaceAll("[\\\\/:*?\"<>|]", "_");
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/markdown").putExtra(Intent.EXTRA_TITLE, base + "-notes.md");
+        try {
+            startActivityForResult(i, REQ_EXPORT_NOTES);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.no_picker, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private static List<String> labels(List<Marks.Mark> marks) {
         List<String> s = new ArrayList<>();
         for (Marks.Mark m : marks) {
             String title = m.label == null || m.label.isEmpty() ? m.pos : m.label;
-            s.add(m.pos.split(":").length == 5 ? "✎  " + title : title);
+            String item = m.pos.split(":").length == 5 ? "✎  " + title : title;
+            if (m.note != null && !m.note.isEmpty()) item += "\n" + m.note;
+            s.add(item);
         }
         return s;
     }
@@ -1466,6 +1528,10 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
     }
 
     private void showToc() {
+        if (pageView != null && doc != null && doc.pdfToc != null && !doc.pdfToc.isEmpty()) {
+            showPdfToc(doc.pdfToc);
+            return;
+        }
         if (flowView == null || flowView.book() == null) return;
         final List<FlowBook.TocEntry> toc = flowView.book().toc;
         if (toc.isEmpty()) {
@@ -1493,6 +1559,34 @@ public final class ReaderActivity extends Activity implements PageView.Listener,
             for (int k = which + 1; ch < 0 && k < toc.size(); k++) ch = toc.get(k).chapter;
             if (ch >= 0) {
                 flowView.goChapter(ch, e.chapter >= 0 ? e.anchor : null);
+                showUi(false);
+            }
+        }).setNegativeButton(android.R.string.cancel, null).create();
+        d.show();
+        d.getListView().setSelection(Math.max(0, sel - 3));
+    }
+
+    private void showPdfToc(List<PdfToc.Entry> toc) {
+        int current = 0;
+        for (int i = 0; i < toc.size(); i++) if (toc.get(i).page >= 0 && toc.get(i).page <= pageView.getPage()) current = i;
+        final int sel = current;
+        AlertDialog.Builder b = dialog();
+        ArrayAdapter<PdfToc.Entry> a = new ArrayAdapter<PdfToc.Entry>(b.getContext(), android.R.layout.simple_list_item_1, toc) {
+            @Override public View getView(int pos, View v, ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, v, parent);
+                PdfToc.Entry e = getItem(pos);
+                t.setText(e.title);
+                t.setPadding(dp(20 + 16 * Math.min(e.depth, 5)), dp(4), dp(16), dp(4));
+                t.setTypeface(null, pos == sel ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+                t.setAlpha(e.page < 0 ? 0.6f : 1f);
+                return t;
+            }
+        };
+        AlertDialog d = b.setTitle(R.string.contents).setAdapter(a, (dlg, which) -> {
+            int pg = toc.get(which).page;
+            for (int k = which + 1; pg < 0 && k < toc.size(); k++) pg = toc.get(k).page;
+            if (pg >= 0) {
+                pageView.goTo(pg, 0);
                 showUi(false);
             }
         }).setNegativeButton(android.R.string.cancel, null).create();

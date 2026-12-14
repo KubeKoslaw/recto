@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor;
 import org.recto.reader.fixed.ImageSource;
 import org.recto.reader.fixed.PageSource;
 import org.recto.reader.fixed.PdfSource;
+import org.recto.reader.fixed.PdfToc;
 import org.recto.reader.flow.EpubBook;
 import org.recto.reader.flow.Fb2Book;
 import org.recto.reader.flow.FlowBook;
@@ -57,6 +58,7 @@ final class Opener {
         long size, modified;
         PageSource pages;
         FlowBook book;
+        List<PdfToc.Entry> pdfToc;
         boolean comic, rtl;
         float firstW = 1, firstH = 1.414f;
 
@@ -97,6 +99,7 @@ final class Opener {
             int n = Math.max(0, src.read(0, head, 0, head.length));
             String ext = Text.ext(info.name);
             if (isPdf(head, n) || (n == 0 && ext.equals("pdf"))) {
+                if (allowCopy) d.pdfToc = PdfToc.read(src);
                 // Reuse the descriptor (a streamed file is not opened or copied a second time).
                 ParcelFileDescriptor pdf = fd.dup();
                 Text.close(src);
