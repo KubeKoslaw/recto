@@ -13,8 +13,8 @@ framework and ships without third-party runtime libraries. The release APK is ab
 Android 5.0 and newer (API 21+) · English and Polish · GPL-3.0-or-later
 
 <p>
-  <a href="docs/library.jpg"><img src="docs/library.jpg" width="32%" alt="Library sorted by progress, with Alice’s Adventures in Wonderland ready to resume at 45%"></a>
-  <a href="docs/epub-settings.jpg"><img src="docs/epub-settings.jpg" width="32%" alt="Reading settings over a chapter in the Atelier theme, with serif type at 120% and 1.4 line spacing"></a>
+  <a href="docs/cover-grid.jpg"><img src="docs/cover-grid.jpg" width="32%" alt="Library sorted by progress, with Alice’s Adventures in Wonderland ready to resume at 45%"></a>
+  <a href="docs/reading-settings.jpg"><img src="docs/reading-settings.jpg" width="32%" alt="Reading settings over a chapter in the Atelier theme, with serif type at 120% and 1.4 line spacing"></a>
   <a href="docs/bookmarks.jpg"><img src="docs/bookmarks.jpg" width="32%" alt="Bookmarks in Moby-Dick showing a saved passage, a note and the Export Markdown action"></a>
 </p>
 
