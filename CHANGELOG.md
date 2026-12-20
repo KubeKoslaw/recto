@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.1 — 2026-12-20
+
+- Redesigned the launcher icon with a turning page that stays visible when Android themed icons are enabled.
+- Updated the README with new screenshots and guides to reading, taking notes and moving your library to another device.
+
 ## 1.7.0 — 2026-12-14
 
 - Added JSON reading backup export/restore for progress, bookmarks, notes and settings, automatic `.bak` library recovery and a 32 MiB save limit safeguard.
