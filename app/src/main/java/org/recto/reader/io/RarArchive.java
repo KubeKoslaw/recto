@@ -7,19 +7,22 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * RAR 4.x / 5.x archive reader for <em>stored</em> (uncompressed) entries, which is how most
- * comic scanners pack .cbr files since JPEG/PNG data does not compress further. Compressed
- * entries are listed but cannot be opened: RAR decompression is not available under a FOSS license.
+ * RAR 4.x / 5.x comic archive reader. Headers are listed in Java; stored entries stream directly
+ * and compressed entries decode through the bundled native libarchive library. Split-volume and
+ * encrypted archives are reported by {@link #hasSplitImage()} and {@link #hasEncrypted()}.
  */
 public final class RarArchive extends Archive {
     static final class RarEntry extends Entry {
         final long offset;
         final boolean stored;
+        final boolean encrypted;
+        int id;
 
-        RarEntry(String name, long size, long offset, boolean stored) {
+        RarEntry(String name, long size, long offset, boolean stored, boolean encrypted) {
             super(name, size);
             this.offset = offset;
             this.stored = stored;
+            this.encrypted = encrypted;
         }
     }
 
@@ -29,6 +32,8 @@ public final class RarArchive extends Archive {
 
     private final Seekable src;
     private final List<RarEntry> entries = new ArrayList<>();
+    private boolean hasEncrypted, hasSolidRar4, closed;
+    private Session session;
 
     public static boolean isRar(byte[] h, int n) {
         return n >= 7 && h[0] == 'R' && h[1] == 'a' && h[2] == 'r' && h[3] == '!' && h[4] == 0x1a && h[5] == 7
@@ -47,6 +52,20 @@ public final class RarArchive extends Archive {
     public boolean hasCompressed() {
         for (RarEntry e : entries) if (!e.stored && org.recto.reader.util.Text.isImageName(e.name)) return true;
         return false;
+    }
+
+    /** True if any listed file entry is encrypted. */
+    public boolean hasEncrypted() { return hasEncrypted; }
+
+    /** True if a RAR 4 file uses solid compression, which libarchive's RAR 4 reader cannot decode. */
+    public boolean hasSolidRar4() { return hasSolidRar4; }
+
+    private void addEntry(String name, long unp, long offset, boolean stored, boolean enc, boolean dir) {
+        if (dir) return;
+        if (enc) hasEncrypted = true;
+        RarEntry e = new RarEntry(name, unp, offset, stored, enc);
+        e.id = entries.size();
+        entries.add(e);
     }
 
     private boolean splitImage;
@@ -77,8 +96,9 @@ public final class RarArchive extends Archive {
                 if (pack < 0 || unp < 0 || p + nameSize > hsize) throw new IOException("Corrupt RAR archive");
                 String name = decodeV4Name(fh, p, nameSize, (flags & 0x200) != 0).replace('\\', '/');
                 boolean dir = (flags & 0xe0) == 0xe0, enc = (flags & 0x04) != 0, split = (flags & 0x03) != 0;
+                if (!dir && (flags & 0x0010) != 0) hasSolidRar4 = true; // FHD_SOLID
                 if (split && !dir && org.recto.reader.util.Text.isImageName(name)) splitImage = true;
-                if (!dir && !split) entries.add(new RarEntry(name, unp, pos + hsize, method == 0x30 && !enc));
+                if (!split) addEntry(name, unp, pos + hsize, method == 0x30 && !enc, enc, dir);
                 add = pack;
             } else if (type == 0x7b) {
                 break;
@@ -183,7 +203,7 @@ public final class RarArchive extends Archive {
                 boolean split = (flags & (0x08 | 0x10)) != 0, dir = (fflags & 1) != 0;
                 boolean stored = ((comp >> 7) & 7) == 0 && !enc;
                 if (split && !dir && org.recto.reader.util.Text.isImageName(name)) splitImage = true;
-                if (!dir && !split) entries.add(new RarEntry(name, unp, hstart + hsize, stored));
+                if (!split) addEntry(name, unp, hstart + hsize, stored, enc, dir);
             }
             long nextPos = hstart + hsize + data;
             if (nextPos <= pos) throw new IOException("Corrupt RAR archive");
@@ -206,11 +226,85 @@ public final class RarArchive extends Archive {
 
     @Override public List<? extends Entry> entries() { return entries; }
 
-    @Override public InputStream open(Entry e) throws IOException {
+    @Override public synchronized InputStream open(Entry e) throws IOException {
         RarEntry r = (RarEntry) e;
-        if (!r.stored) throw new CompressedException();
-        return new SliceStream(src, r.offset, r.size);
+        if (closed) throw new IOException("Archive closed");
+        if (r.encrypted) throw new IOException("Encrypted RAR entry");
+        if (r.stored) return new SliceStream(src, r.offset, r.size);
+        if (!NativeArchives.available()) throw new CompressedException();
+        if (session == null) session = new Session();
+        return session.stream(r);
     }
 
-    @Override public void close() throws IOException { src.close(); }
+    @Override public void close() throws IOException {
+        Session s;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            s = session;
+            session = null;
+        }
+        if (s != null) s.close();
+        src.close();
+    }
+
+    /** Shared native cursor for compressed entries; sequential page turns advance without reopening. */
+    private final class Session {
+        private long handle;
+        private int curJavaId = -1;
+        private long cursorPos;
+        private boolean closed;
+
+        Session() throws IOException { handle = NativeArchives.rarOpen(src); }
+
+        InputStream stream(RarEntry target) {
+            return new InputStream() {
+                private long pos;
+                private boolean streamClosed;
+
+                @Override public int read() throws IOException {
+                    byte[] one = new byte[1];
+                    return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+                }
+
+                @Override public int read(byte[] b, int off, int len) throws IOException {
+                    if (b == null) throw new NullPointerException("b");
+                    if (off < 0 || len < 0 || len > b.length - off) throw new IndexOutOfBoundsException();
+                    if (len == 0) return 0;
+                    synchronized (Session.this) {
+                        if (streamClosed || closed) throw new IOException("Stream closed");
+                        if (pos >= target.size) return -1;
+                        if (curJavaId != target.id || cursorPos != pos) {
+                            NativeArchives.rarSeek(handle, target.name.getBytes(StandardCharsets.UTF_8), target.size,
+                                    curJavaId >= 0 && target.id < curJavaId, pos);
+                            curJavaId = target.id;
+                            cursorPos = pos;
+                        }
+                        int n = NativeArchives.rarRead(handle, b, off, Math.min(len, (int) Math.min(Integer.MAX_VALUE, target.size - pos)));
+                        if (n < 0) return -1;
+                        pos += n;
+                        cursorPos += n;
+                        return n;
+                    }
+                }
+
+                @Override public int available() {
+                    return (int) Math.max(0, Math.min(Integer.MAX_VALUE, target.size - pos));
+                }
+
+                @Override public void close() {
+                    synchronized (Session.this) { streamClosed = true; }
+                }
+            };
+        }
+
+        synchronized void close() {
+            if (closed) return;
+            closed = true;
+            if (handle != 0) {
+                NativeArchives.rarClose(handle);
+                handle = 0;
+            }
+        }
+    }
 }

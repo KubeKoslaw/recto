@@ -7,3 +7,5 @@ keystore.properties
 .idea/
 *.iml
 *.apk
+.cxx/
+.tools/

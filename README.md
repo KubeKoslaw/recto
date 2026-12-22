@@ -4,7 +4,8 @@ A small, offline reader for Android. Open a book, comic or document, read it ful
 and pick up where you left off. Your files stay in the folders you chose.
 
 Recto has **no ads, tracking, accounts or internet permission**. The app uses the Android
-framework and ships without third-party runtime libraries. The release APK is about 280 KiB.
+framework with no AndroidX, Kotlin or Maven runtime dependencies. It bundles a small C decoder
+for compressed RAR and 7z archives; the universal release APK (all four ABIs) is about 675 KiB.
 
 **[Download the APK](https://github.com/KubeKoslaw/recto/releases/latest/download/app-release.apk)** ·
 [Release notes](https://github.com/KubeKoslaw/recto/releases) ·
@@ -37,13 +38,13 @@ You can also choose **Open with → Recto** in a file manager. To add more books
 | Kind | Files | How they open |
 | --- | --- | --- |
 | Books | EPUB 2/3, MOBI, AZW, AZW3 (KF8), PRC, FB2, FB2.ZIP, FBZ, TXT | Adjustable text in pages or a continuous scroll. TXT encoding is detected automatically. |
-| Comics and manga | CBZ/ZIP, CBT/TAR, stored CBR/RAR 4 or 5, fixed-layout EPUB | Page by page or as a continuous strip. Recto reads the manga flag in `ComicInfo.xml`. |
+| Comics and manga | CBZ/ZIP, CBT/TAR, CBR (RAR 4 and RAR 5, stored or compressed, unencrypted single volume; solid RAR5), CB7/7z (LZMA/LZMA2), fixed-layout EPUB | Page by page or as a continuous strip. Recto reads the manga flag in `ComicInfo.xml`. |
 | PDF | PDF, including password-protected files on Android 15+ | Whole page, fit to width or crop blank margins. Search and page links also need Android 15+. |
 | Text documents | DOCX, ODT, Markdown, HTML, XHTML | Text reflows to the screen. Markdown supports a subset of CommonMark. Single-file HTML cannot load external styles or images. |
 | Images | JPEG, PNG, WebP, GIF, BMP, HEIF, AVIF | Open individual images directly. Decoding depends on the Android version. |
 
-Recto cannot open DRM-protected books, split or compressed RAR comics, CB7/7z, DjVu or XPS.
-For a compressed CBR, extract the images and zip them into a CBZ. Renaming the file alone won’t convert it.
+Recto cannot open DRM-protected books, encrypted or split/multi-volume archives, solid RAR4 comics,
+PPMd-compressed 7z files, DjVu or XPS. Convert those files to CBZ (zip) to read them.
 
 ## Your library
 
@@ -122,15 +123,19 @@ Leave private books, notes and backup files out of the report.
 
 ## Build from source
 
-Use a **JDK** (17 or newer, CI uses 21) and the **Android SDK** with platform 36. Set
-`ANDROID_HOME` to the SDK directory or set `sdk.dir` in `local.properties`. Run the Gradle
-wrapper from the repository root.
+Use a **JDK** (17 or newer, CI uses 21) and the **Android SDK** with platform 36, NDK
+`28.2.13676358` and CMake `3.22.1` (AGP downloads missing SDK packages when licenses are accepted,
+or install them with `sdkmanager`). Set `ANDROID_HOME` to the SDK directory or set `sdk.dir` in
+`local.properties`. Run the Gradle wrapper from the repository root.
 
 ```sh
 ./gradlew check assembleDebug assembleRelease
 ```
 
-This runs unit tests and Android lint and builds both APKs. Use `gradlew.bat` on Windows.
+This runs unit tests and Android lint and builds both APKs. On Linux with system `cmake` and a C
+compiler, unit tests also build a host copy of the C decoder and run the RAR/7z fixture tests on
+the JVM (those native tests skip automatically where host build tools are unavailable). Use
+`gradlew.bat` on Windows.
 Prebuilt [debug](https://github.com/KubeKoslaw/recto/releases/latest/download/apk-debug.apk)
 and [release](https://github.com/KubeKoslaw/recto/releases/latest/download/app-release.apk) APKs are also available.
 
@@ -176,8 +181,9 @@ The sample tests skip missing files. For the EPUB test, provide `alice.epub` and
 
 ## How Recto stays small
 
-Recto uses plain Java and Android’s built-in components. There is no AndroidX, Kotlin runtime
-or bundled native rendering engine.
+Recto uses plain Java and Android’s built-in components, with no AndroidX or Kotlin runtime
+and no bundled native rendering engine. The only bundled native code is a small C library
+(`librecto_archives.so`, about 145–210 KiB stripped per ABI) for compressed RAR and 7z archives.
 
 - [Reflowable books](app/src/main/java/org/recto/reader/flow/) become HTML chapters. A WebView
   displays one chapter at a time. [reader.js](app/src/main/assets/reader.js) lays out pages in
@@ -188,11 +194,18 @@ or bundled native rendering engine.
 - [Spread](app/src/main/java/org/recto/reader/screen/Spread.java) uses the window size to decide
   when two pages fit, so rotation, folding and split screen work without a hinge sensor.
 - [Archive readers](app/src/main/java/org/recto/reader/io/) read ZIP, ZIP64, TAR and stored RAR
-  entries directly. Recto caches a stream when the file provider cannot seek within it.
+  entries directly. Compressed CBR and 7z entries decode in native C through JNI; RAR streams
+  through one forward-moving native cursor and 7z caches the current solid block. Recto caches a
+  stream when the file provider cannot seek within it.
 
 ## License and credits
 
 Recto is free software under the [GNU GPL version 3 or later](LICENSE).
 Material Design icons are licensed under Apache 2.0.
+
+Native archive decoding uses [libarchive](https://github.com/libarchive/libarchive) (BSD-2-Clause;
+BLAKE2 reference files used under CC0 1.0) and [LZMA SDK](https://www.7-zip.org/sdk.html) (public domain).
+Vendored sources and license files are under `app/src/main/cpp/third_party/`, and full notices ship
+in the APK under **⋮ → About → Licenses** and in `app/src/main/assets/third_party_notices.txt`.
 [DM Sans](app/src/main/assets/fonts/DM-Sans-OFL.txt) and
 [Instrument Serif](app/src/main/assets/fonts/Instrument-Serif-OFL.txt) use the SIL Open Font License 1.1.

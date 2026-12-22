@@ -39,6 +39,8 @@ import org.recto.reader.ui.Palette;
 import org.recto.reader.ui.Typefaces;
 import org.recto.reader.util.Text;
 
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -1553,7 +1555,25 @@ public final class LibraryActivity extends Activity {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {}
         dialog().setTitle(getString(R.string.app_name) + " " + version)
-                .setMessage(R.string.about_text).setPositiveButton(android.R.string.ok, null).show();
+                .setMessage(R.string.about_text).setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton(R.string.licenses, (d, w) -> showLicenses()).show();
+    }
+
+    private void showLicenses() {
+        TextView tv = new TextView(this);
+        Chrome.body(this, tv, palette);
+        tv.setTextSize(12);
+        tv.setTextIsSelectable(true);
+        int pad = dp(16);
+        tv.setPadding(pad, pad, pad, pad);
+        try (InputStream in = getAssets().open("third_party_notices.txt")) {
+            tv.setText(new String(Text.readAll(in, 1 << 20), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            tv.setText(R.string.err_corrupt);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+        dialog().setTitle(R.string.licenses).setView(sv).setPositiveButton(android.R.string.ok, null).show();
     }
 
     private static String join(Iterable<String> items) {

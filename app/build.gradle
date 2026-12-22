@@ -12,6 +12,7 @@ if (keystoreFile.exists()) keystoreFile.withInputStream { keystore.load(it) }
 android {
     namespace = 'org.recto.reader'
     compileSdk = 36
+    ndkVersion = '28.2.13676358'
 
     defaultConfig {
         applicationId = 'org.recto.reader'
@@ -41,6 +42,13 @@ android {
         }
     }
 
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version = '3.22.1'
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -65,9 +73,57 @@ android {
     }
 }
 
+// Host build of the C decoder so plain JVM unit tests exercise real RAR/7z decompression.
+def hostBuildDir = layout.buildDirectory.dir('host-native').get().asFile
+def hostSo = new File(hostBuildDir, 'librecto_archives.so')
+def hostCmake = null
+def hostCc = null
+def jniInclude = new File(System.getProperty('java.home'), 'include')
+if (org.gradle.internal.os.OperatingSystem.current().isLinux()) {
+    def localProps = new Properties()
+    def lp = rootProject.file('local.properties')
+    if (lp.isFile()) lp.withInputStream { localProps.load(it) }
+    def sdkHome = System.getenv('ANDROID_HOME') ?: (System.getenv('ANDROID_SDK_ROOT') ?: localProps.getProperty('sdk.dir'))
+    def pathDirs = (System.getenv('PATH') ?: '').split(java.io.File.pathSeparator)
+    def findOnPath = { String exe ->
+        for (String d : pathDirs) {
+            def f = new File(d, exe)
+            if (f.isFile() && f.canExecute()) return f.absolutePath
+        }
+        return null
+    }
+    if (sdkHome) {
+        def c = new File(sdkHome, 'cmake/3.22.1/bin/cmake')
+        if (c.isFile() && c.canExecute()) hostCmake = c.absolutePath
+    }
+    if (!hostCmake) hostCmake = findOnPath('cmake')
+    hostCc = findOnPath('cc') ?: findOnPath('gcc')
+}
+final boolean hostNativeSupported = hostCmake != null && hostCc != null && new File(jniInclude, 'jni.h').isFile()
+final String hostCmakeCmd = hostCmake ?: 'cmake'
+final String hostCcCmd = hostCc ?: 'cc'
+final String jniIncludeArg = '-DJNI_INCLUDE_DIR=' + jniInclude.absolutePath
+final String cppSrcDir = file('src/main/cpp').absolutePath
+final String hostBuildDirPath = hostBuildDir.absolutePath
+
+tasks.register('configureHostNative', Exec) { t ->
+    t.mustRunAfter 'clean'
+    t.onlyIf { hostNativeSupported }
+    t.commandLine hostCmakeCmd, '-S', cppSrcDir, '-B', hostBuildDirPath,
+            '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=' + hostCcCmd, jniIncludeArg
+}
+def buildHostTask = tasks.register('buildHostNative', Exec) { t ->
+    t.dependsOn 'configureHostNative'
+    t.onlyIf { hostNativeSupported }
+    t.commandLine hostCmakeCmd, '--build', hostBuildDirPath, '--target', 'recto_archives', '--parallel'
+}
+
 // Optional real-world sample files for the parser tests: RECTO_SAMPLES=/path/to/dir ./gradlew test
 tasks.withType(Test).configureEach {
     systemProperty 'recto.samples', providers.environmentVariable('RECTO_SAMPLES').orElse('').get()
+    systemProperty 'recto.hostNative', hostSo.absolutePath
+    systemProperty 'recto.requireNative', hostNativeSupported
+    if (hostNativeSupported) dependsOn buildHostTask
 }
 
 dependencies {

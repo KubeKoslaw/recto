@@ -87,6 +87,7 @@
     <string name="auto_invert">Odwracaj kolory PDF w trybie ciemnym</string>
     <string name="low_memory">Tryb niskiej pamięci dla komiksów</string>
     <string name="about_text">Minimalistyczny, szybki czytnik książek, komiksów, mangi i dokumentów.\n\nWolne i otwarte oprogramowanie (GPL-3.0-or-later). Bez reklam, bez śledzenia, bez dostępu do sieci: aplikacja w ogóle nie może łączyć się z internetem.</string>
+    <string name="licenses">Licencje</string>
 
     <string name="back">Wstecz</string>
     <string name="contents">Spis treści</string>
@@ -175,8 +176,8 @@
     <string name="err_memory">Za mało pamięci, aby otworzyć ten plik.</string>
     <string name="err_too_large">Plik jest za duży.</string>
     <string name="err_no_images">W tym archiwum nie ma obrazów.</string>
-    <string name="err_rar">To archiwum CBR używa kompresji RAR albo jest podzielone na części, czego nie obsługuje żadna wolna biblioteka. Większość komiksów jest zapisana bez kompresji w jednym pliku i otwiera się bez problemu; ten przekonwertuj do CBZ (zip).</string>
-    <string name="err_7z">Archiwa 7-Zip (CB7) nie są obsługiwane. Przekonwertuj plik do CBZ (zip).</string>
+    <string name="err_rar">To archiwum CBR jest zaszyfrowane, wieloczęściowe, używa kompresji solid RAR4 albo jest uszkodzone. Inne archiwa CBR (bez kompresji, RAR4 lub RAR5) otwierają się bez problemu; to przekonwertuj do CBZ (zip).</string>
+    <string name="err_7z">To archiwum 7z jest zaszyfrowane, uszkodzone albo używa nieobsługiwanej kompresji. Przekonwertuj je do CBZ (zip).</string>
     <string name="err_pdf_password">PDF-y chronione hasłem można otworzyć tylko na Androidzie 15 lub nowszym.</string>
     <string name="library_recovered">Przywrócono bibliotekę z poprzedniego zapisu.</string>
     <string name="library_damaged">Nie można odczytać biblioteki. Uszkodzone pliki zostaną zachowane.</string>

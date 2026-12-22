@@ -216,7 +216,7 @@ final class Library {
     static Book nextVolume(Book current, List<Book> books) {
         if (current.uri == null) return null;
         String path = volumePath(current.uri);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(.*?)([0-9]{1,8})(\\.(?:cbz|cbr|cbt|zip|rar|tar|epub))$").matcher(path);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(.*?)([0-9]{1,8})(\\.(?:cbz|cbr|cbt|cb7|7z|zip|rar|tar|epub))$").matcher(path);
         if (!m.matches() || (m.group(1).endsWith("/") && !current.folder)) return null;
         String prefix = m.group(1), ext = m.group(3);
         int next = Integer.parseInt(m.group(2)) + 1;

@@ -118,6 +118,9 @@ public class LibraryAuditTest {
         assertSame(next, Library.nextVolume(current, Arrays.asList(other, later, next)));
         assertSame(null, Library.nextVolume(current, Arrays.asList(other, later)));
         assertSame(null, Library.nextVolume(current, Arrays.asList(next, scanned(A, "Comics/Series 010.cbz"))));
+
+        Library.Book cb7a = scanned(A, "Comics/Series 01.cb7"), cb7b = scanned(A, "Comics/Series 02.cb7");
+        assertSame(cb7b, Library.nextVolume(cb7a, Arrays.asList(cb7a, cb7b)));
     }
 
     @Test public void unreadWithSavedPositionSurvivesTemporaryAbsence() {

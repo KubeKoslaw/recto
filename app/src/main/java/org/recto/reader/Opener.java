@@ -17,6 +17,7 @@ import org.recto.reader.flow.TextBooks;
 import org.recto.reader.io.Archive;
 import org.recto.reader.io.RarArchive;
 import org.recto.reader.io.Seekable;
+import org.recto.reader.io.SevenZipArchive;
 import org.recto.reader.io.SliceStream;
 import org.recto.reader.io.TarArchive;
 import org.recto.reader.io.ZipArchive;
@@ -69,7 +70,7 @@ final class Opener {
     }
 
     static final String[] EXTENSIONS = {"pdf", "epub", "kepub", "mobi", "azw", "azw3", "prc", "fb2", "fbz", "txt", "md", "markdown",
-            "html", "htm", "xhtml", "docx", "odt", "cbz", "cbr", "cbt"};
+            "html", "htm", "xhtml", "docx", "odt", "cbz", "cbr", "cbt", "cb7", "7z"};
 
     static boolean supportedName(String name) {
         String n = name.toLowerCase(Locale.ROOT);
@@ -109,17 +110,31 @@ final class Opener {
                 keep = openZip(new ZipArchive(src), d);
             } else if (RarArchive.isRar(head, n)) {
                 RarArchive rar = new RarArchive(src);
-                keep = true;
-                if (rar.hasCompressed() || rar.hasSplitImage()) {
-                    keep = false;
-                    throw new Failure(R.string.err_rar);
+                try {
+                    if (rar.hasSplitImage() || rar.hasEncrypted() || rar.hasSolidRar4()) throw new Failure(R.string.err_rar);
+                    openComic(rar, d, "CBR");
+                } catch (Exception | Error e) {
+                    Text.close(rar);
+                    throw e;
                 }
-                openComic(rar, d, "CBR");
+                keep = true;
             } else if (TarArchive.isTar(head, n)) {
                 keep = true;
                 openComic(new TarArchive(src), d, "CBT");
-            } else if (n >= 6 && head[0] == '7' && head[1] == 'z' && (head[2] & 0xff) == 0xbc && (head[3] & 0xff) == 0xaf) {
-                throw new Failure(R.string.err_7z);
+            } else if (SevenZipArchive.is7z(head, n)) {
+                SevenZipArchive sz;
+                try {
+                    sz = new SevenZipArchive(src);
+                } catch (IOException e) {
+                    throw new Failure(R.string.err_7z);
+                }
+                try {
+                    openComic(sz, d, "CB7");
+                } catch (Exception | Error e) {
+                    Text.close(sz);
+                    throw e;
+                }
+                keep = true;
             } else if (MobiBook.isMobi(head, n)) {
                 d.book = MobiBook.parse(src, info.name); // owns src: pictures are read on demand
                 d.format = ext.startsWith("azw") ? "AZW" : "MOBI";

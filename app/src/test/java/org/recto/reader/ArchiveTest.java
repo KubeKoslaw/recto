@@ -118,6 +118,12 @@ public class ArchiveTest {
         assertEquals(1500, a.read(a.find("p/2.jpg")).length);
     }
 
+    @Test public void cb7And7zNamesAreSupported() {
+        assertTrue(Opener.supportedName("Series 01.cb7"));
+        assertTrue(Opener.supportedName("Series 01.CB7"));
+        assertTrue(Opener.supportedName("archive.7z"));
+    }
+
     @Test public void naturalOrder() {
         List<String> l = new ArrayList<>(Arrays.asList("p10.jpg", "p2.jpg", "P1.jpg", "p02b.jpg", "a/cover.jpg", "a/001.jpg", "ch10/1.jpg", "ch9/1.jpg"));
         Collections.sort(l, Natural.INSTANCE);

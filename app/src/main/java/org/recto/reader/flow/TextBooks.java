@@ -109,8 +109,16 @@ public final class TextBooks {
     public static MemBook html(byte[] data, String name) {
         MemBook b = new MemBook();
         String html = FlowBook.xhtmlToHtml(FlowBook.decodeMarkup(data));
-        Matcher m = Pattern.compile("(?is)<title[^>]*>(.*?)</title>").matcher(html);
-        b.title = m.find() ? FlowBook.decodeEntities(m.group(1)).trim() : Text.baseName(name);
+        int lt = FlowBook.indexOfIgnoreCase(html, "<title", 0);
+        String title = null;
+        if (lt >= 0) {
+            int gt = html.indexOf('>', lt + 6);
+            if (gt >= 0) {
+                int close = FlowBook.indexOfIgnoreCase(html, "</title>", gt + 1);
+                if (close >= 0) title = FlowBook.decodeEntities(html.substring(gt + 1, close)).trim();
+            }
+        }
+        b.title = title != null ? title : Text.baseName(name);
         if (b.title.isEmpty()) b.title = Text.baseName(name);
         b.addChapter(html);
         return b;

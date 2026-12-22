@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Added compressed CBR support (RAR 4 and RAR 5; non-solid RAR 4 and non-solid/solid RAR 5) and CB7/7z support (LZMA/LZMA2, solid and non-solid) through bundled C decoders (libarchive and LZMA SDK). Stored CBR entries still stream directly in Java.
+- Added `.cb7` and `.7z` format detection, file-picker support, VIEW intent MIME types, and next-volume matching. Encrypted archives, split/multi-volume archives, solid RAR4, and encrypted 7z files get clear rejection messages.
+- Added **Licenses** viewer to **About** with bundled third-party copyright and license notices.
+- Halved fragment-heavy KF8 parse time in benchmarks (272 → 134 ms median; GC collections 70 → 10) and removed per-record PalmDOC scratch buffers, with byte-identical chapter output.
+- Replaced backtracking regexes in HTML-to-text and HTML `<title>` extraction with linear-time scanners so malformed books with many unclosed comments, `<script>`/`<style>` blocks, or `<title>` tags cannot stall loading or search.
+
 ## 1.8.1 — 2026-12-20
 
 - Redesigned the launcher icon with a turning page that stays visible when Android themed icons are enabled.

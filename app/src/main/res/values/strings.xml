@@ -84,6 +84,7 @@
     <string name="auto_invert">Invert PDF colors in dark mode</string>
     <string name="low_memory">Low memory mode for comics</string>
     <string name="about_text">A minimal, fast reader for books, comics, manga and documents.\n\nFree and open source software (GPL-3.0-or-later). No ads, no tracking, no network access: the app cannot connect to the internet at all.</string>
+    <string name="licenses">Licenses</string>
 
     <!-- Reader -->
     <string name="back">Back</string>
@@ -174,8 +175,8 @@
     <string name="err_memory">Not enough memory to open this file.</string>
     <string name="err_too_large">The file is too large.</string>
     <string name="err_no_images">No pictures found in this archive.</string>
-    <string name="err_rar">This CBR archive uses RAR compression or is split across volumes, which no free software library can decode. Most comics are stored uncompressed in a single file and open fine; convert this one to CBZ (zip) to read it.</string>
-    <string name="err_7z">7-Zip archives (CB7) are not supported. Convert the file to CBZ (zip).</string>
+    <string name="err_rar">This CBR archive is encrypted, split across volumes, uses solid RAR4, or is damaged. Other CBR comics (stored, RAR4, or RAR5) open fine; convert this one to CBZ (zip).</string>
+    <string name="err_7z">This 7z archive is encrypted, damaged, or uses unsupported compression. Convert it to CBZ (zip).</string>
     <string name="err_pdf_password">Password-protected PDFs can only be opened on Android 15 or newer.</string>
     <string name="library_recovered">Library recovered from the previous save.</string>
     <string name="library_damaged">Could not read the library. Damaged files will be kept.</string>

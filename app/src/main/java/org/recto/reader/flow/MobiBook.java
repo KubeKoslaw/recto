@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -170,27 +171,28 @@ public final class MobiBook {
         return num;
     }
 
-    static void palmdoc(byte[] in, int len, ByteArrayOutputStream out) {
-        byte[] buf = new byte[len * 8 + 16];
-        int o = 0;
+    /** Decodes one PalmDOC record into {@code out} at {@code outStart}; returns new end offset or negative if {@code out} filled. */
+    static int palmdoc(byte[] in, int len, byte[] out, int outStart) {
+        int o = outStart, base = outStart, outCap = out.length;
         for (int i = 0; i < len; ) {
+            if (o - base > len * 8) break;
+            if (o > outCap - 16) return -o;
             int c = in[i++] & 0xff;
             if (c >= 1 && c <= 8) {
-                for (int k = 0; k < c && i < len; k++) buf[o++] = in[i++];
+                for (int k = 0; k < c && i < len; k++) out[o++] = in[i++];
             } else if (c < 0x80) {
-                buf[o++] = (byte) c;
+                out[o++] = (byte) c;
             } else if (c >= 0xc0) {
-                buf[o++] = ' ';
-                buf[o++] = (byte) (c ^ 0x80);
+                out[o++] = ' ';
+                out[o++] = (byte) (c ^ 0x80);
             } else if (i < len) {
                 int x = (c << 8 | (in[i++] & 0xff)) & 0x3fff;
                 int dist = x >> 3, n = (x & 7) + 3;
-                if (dist == 0 || dist > o) continue;
-                for (int k = 0; k < n; k++, o++) buf[o] = buf[o - dist];
+                if (dist == 0 || dist > o - base) continue;
+                for (int k = 0; k < n; k++, o++) out[o] = out[o - dist];
             }
-            if (o > buf.length - 16) break;
         }
-        out.write(buf, 0, o);
+        return o;
     }
 
     /** HUFF/CDIC decompressor used by some Kindle publisher files. */
@@ -198,7 +200,7 @@ public final class MobiBook {
         final long[] dict1 = new long[256 * 3];
         final long[] mincode = new long[33], maxcode = new long[33];
         final List<byte[]> phrases = new ArrayList<>();
-        final List<Boolean> done = new ArrayList<>();
+        final byte[] done;
 
         Huff(List<byte[]> recs) throws IOException {
             byte[] h = recs.get(0);
@@ -216,6 +218,7 @@ public final class MobiBook {
                 mincode[len] = (u32(h, off2 + (len - 1) * 8) & 0xffffffffL) << (32 - len);
                 maxcode[len] = (((u32(h, off2 + (len - 1) * 8 + 4) & 0xffffffffL) + 1) << (32 - len)) - 1;
             }
+            List<Boolean> doneList = new ArrayList<>();
             for (int r = 1; r < recs.size(); r++) {
                 byte[] c = recs.get(r);
                 if (!magic(c, 0, "CDIC")) throw new IOException("Bad CDIC record");
@@ -231,9 +234,11 @@ public final class MobiBook {
                     byte[] ph = new byte[Math.max(0, Math.min(l, c.length - s))];
                     System.arraycopy(c, s, ph, 0, ph.length);
                     phrases.add(ph);
-                    done.add((blen & 0x8000) != 0);
+                    doneList.add((blen & 0x8000) != 0);
                 }
             }
+            done = new byte[phrases.size()];
+            for (int i = 0; i < done.length; i++) if (doneList.get(i)) done[i] = 1;
         }
 
         void unpack(byte[] data, int len, ByteArrayOutputStream out, int depth) throws IOException {
@@ -263,12 +268,12 @@ public final class MobiBook {
                 int r = (int) ((max - code) >>> (32 - codelen));
                 if (r < 0 || r >= phrases.size()) throw new IOException("Bad HUFF code");
                 byte[] ph = phrases.get(r);
-                if (!done.get(r)) {
+                if (done[r] == 0) {
                     ByteArrayOutputStream sub = new ByteArrayOutputStream();
                     unpack(ph, ph.length, sub, depth + 1);
                     ph = sub.toByteArray();
                     phrases.set(r, ph);
-                    done.set(r, true);
+                    done[r] = 1;
                 }
                 if (out.size() + ph.length > TEXT_CAP) throw new IOException("MOBI text too large");
                 out.write(ph, 0, ph.length);
@@ -284,30 +289,50 @@ public final class MobiBook {
 
     private byte[] text(Header h) throws IOException {
         if (h.encryption != 0) throw new DrmException();
-        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(0, Math.min(h.textLength, 64 << 20)));
-        Huff huff = null;
         if (h.compression == 17480) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(0, Math.min(h.textLength, 64 << 20)));
             List<byte[]> recs = new ArrayList<>();
             int first = h.abs(h.huffOffset);
             for (int i = 0; i < h.huffCount; i++) recs.add(record(first + i));
-            huff = new Huff(recs);
+            Huff huff = new Huff(recs);
+            for (int i = 1; i <= h.textRecords; i++) {
+                byte[] r = record(h.start + i);
+                int size = r.length - trailing(r, r.length, h.extraFlags);
+                if (size <= 0) continue;
+                huff.unpack(r, size, out, 0);
+                if (out.size() > TEXT_CAP) throw new IOException("MOBI text too large");
+            }
+            return trimToTextLength(out.toByteArray(), out.size(), h.textLength);
         }
+        int initial = h.textLength > 0 && h.textLength < TEXT_CAP ? h.textLength : 65536;
+        byte[] out = new byte[Math.max(1024, initial)];
+        int o = 0;
         for (int i = 1; i <= h.textRecords; i++) {
             byte[] r = record(h.start + i);
             int size = r.length - trailing(r, r.length, h.extraFlags);
             if (size <= 0) continue;
-            if (h.compression == 2) palmdoc(r, size, out);
-            else if (h.compression == 17480) huff.unpack(r, size, out, 0);
-            else out.write(r, 0, size);
-            if (out.size() > TEXT_CAP) throw new IOException("MOBI text too large");
+            if (h.compression == 2) {
+                long capLong = Math.min((long) o + (long) size * 8 + 16, (long) TEXT_CAP + 32);
+                if (out.length < capLong) out = Arrays.copyOf(out, (int) capLong);
+                o = palmdoc(r, size, out, o);
+                if (o < 0) throw new IOException("MOBI text too large");
+            } else {
+                if ((long) o + size > TEXT_CAP) throw new IOException("MOBI text too large");
+                if (out.length < o + size) {
+                    int grown = (int) Math.min(TEXT_CAP, Math.max((long) o + size, (long) out.length * 2));
+                    out = Arrays.copyOf(out, grown);
+                }
+                System.arraycopy(r, 0, out, o, size);
+                o += size;
+            }
+            if (o > TEXT_CAP) throw new IOException("MOBI text too large");
         }
-        byte[] t = out.toByteArray();
-        if (h.textLength > 0 && h.textLength < t.length) {
-            byte[] c = new byte[h.textLength];
-            System.arraycopy(t, 0, c, 0, c.length);
-            t = c;
-        }
-        return t;
+        return trimToTextLength(out, o, h.textLength);
+    }
+
+    private static byte[] trimToTextLength(byte[] t, int len, int textLength) {
+        int n = textLength > 0 && textLength < len ? textLength : len;
+        return n == t.length ? t : Arrays.copyOf(t, n);
     }
 
     // ---- index (INDX / TAGX / CNCX) -----------------------------------------------------------
@@ -705,29 +730,47 @@ public final class MobiBook {
         for (int i = 0; i < skel.names.size(); i++) {
             Map<Integer, int[]> t = skel.tags.get(i);
             int fragCount = tag(t, 1, 0, 0), skelPos = tag(t, 6, 0, 0), skelLen = tag(t, 6, 1, 0);
-            byte[] skeleton = slice(ml, skelPos, skelPos + skelLen);
+            byte[] skelBytes = slice(ml, skelPos, skelPos + skelLen);
             int base = skelPos + skelLen;
+            long total = skelBytes.length;
+            int scanBase = base;
+            for (int j = 0, fp = fragPtr; j < fragCount && fp < frag.names.size(); j++, fp++) {
+                int len = tag(frag.tags.get(fp), 6, 1, 0);
+                int sliceFrom = Math.max(0, Math.min(scanBase, ml.length));
+                total += Math.max(sliceFrom, Math.min(scanBase + len, ml.length)) - sliceFrom;
+                scanBase += len;
+            }
+            int cap = (int) Math.max(64, Math.min(total, TEXT_CAP));
+            byte[] buf = new byte[cap];
+            System.arraycopy(skelBytes, 0, buf, 0, skelBytes.length);
+            int curLen = skelBytes.length;
             for (int j = 0; j < fragCount && fragPtr < frag.names.size(); j++, fragPtr++) {
                 Map<Integer, int[]> ft = frag.tags.get(fragPtr);
                 int insert;
                 try {
                     insert = Integer.parseInt(frag.names.get(fragPtr).trim()) - skelPos;
                 } catch (NumberFormatException e) {
-                    insert = skeleton.length;
+                    insert = curLen;
                 }
                 int len = tag(ft, 6, 1, 0);
-                insert = Math.max(0, Math.min(skeleton.length, insert));
-                insert = outsideTag(skeleton, insert);
-                byte[] piece = slice(ml, base, base + len);
-                byte[] joined = new byte[skeleton.length + piece.length];
-                System.arraycopy(skeleton, 0, joined, 0, insert);
-                System.arraycopy(piece, 0, joined, insert, piece.length);
-                System.arraycopy(skeleton, insert, joined, insert + piece.length, skeleton.length - insert);
-                skeleton = joined;
+                insert = Math.max(0, Math.min(curLen, insert));
+                insert = outsideTag(buf, insert, curLen);
+                int from = Math.max(0, Math.min(base, ml.length));
+                int plen = Math.max(from, Math.min(base + len, ml.length)) - from;
+                if ((long) curLen + plen > TEXT_CAP) throw new IOException("MOBI text too large");
+                if (curLen + plen > buf.length) {
+                    int grown = (int) Math.min(TEXT_CAP, Math.max((long) curLen + plen, (long) buf.length * 2));
+                    buf = Arrays.copyOf(buf, grown);
+                }
+                if (plen > 0) {
+                    System.arraycopy(buf, insert, buf, insert + plen, curLen - insert);
+                    System.arraycopy(ml, from, buf, insert, plen);
+                }
+                curLen += plen;
                 base += len;
             }
-            parts.add(skeleton);
-            partPos.add(new int[]{skelPos, skeleton.length});
+            parts.add(curLen == buf.length ? buf : Arrays.copyOf(buf, curLen));
+            partPos.add(new int[]{skelPos, curLen});
         }
         if (parts.isEmpty()) throw new IOException("Empty KF8 book");
 
@@ -739,8 +782,10 @@ public final class MobiBook {
         List<TreeMap<Integer, String>> anchors = new ArrayList<>();
         for (int i = 0; i < parts.size(); i++) anchors.add(new TreeMap<>());
         List<Object[]> ncx = new ArrayList<>();
-        for (byte[] p : parts) {
-            Matcher m = KINDLE_POS.matcher(new String(p, StandardCharsets.ISO_8859_1));
+        List<String> latin = new ArrayList<>(parts.size());
+        for (byte[] p : parts) latin.add(new String(p, StandardCharsets.ISO_8859_1));
+        for (String p : latin) {
+            Matcher m = KINDLE_POS.matcher(p);
             while (m.find()) anchorFor(fragInsert, partPos, anchors, b32(m.group(1)), b32(m.group(2)));
         }
         if (k.ncx != NULL) {
@@ -758,9 +803,8 @@ public final class MobiBook {
 
         MemBook b = new MemBook();
         for (int i = 0; i < parts.size(); i++) {
-            byte[] p = parts.get(i);
             // Insert anchors back to front so earlier offsets stay valid.
-            StringBuilder sb = new StringBuilder(new String(p, StandardCharsets.ISO_8859_1));
+            StringBuilder sb = new StringBuilder(latin.get(i));
             for (Map.Entry<Integer, String> e : anchors.get(i).descendingMap().entrySet())
                 sb.insert(outsideTag(sb, Math.min(e.getKey(), sb.length())), "<a id=\"" + e.getValue() + "\"></a>");
             String html = new String(sb.toString().getBytes(StandardCharsets.ISO_8859_1), cs);
@@ -849,15 +893,15 @@ public final class MobiBook {
         return null;
     }
 
-    /** Moves an insertion point that falls inside a tag to just after that tag. */
-    private static int outsideTag(byte[] s, int p) {
+    /** Moves an insertion point that falls inside a tag to just after that tag, within {@code end}. */
+    private static int outsideTag(byte[] s, int p, int end) {
         int lt = -1, gt = -1;
         for (int i = p - 1; i >= 0; i--) {
             if (s[i] == '>') { gt = i; break; }
             if (s[i] == '<') { lt = i; break; }
         }
         if (lt < 0 || gt >= 0) return p;
-        for (int i = p; i < s.length; i++) if (s[i] == '>') return i + 1;
+        for (int i = p; i < end; i++) if (s[i] == '>') return i + 1;
         return p;
     }
 

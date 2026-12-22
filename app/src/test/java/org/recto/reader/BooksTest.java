@@ -215,13 +215,13 @@ public class BooksTest {
     // ---- MOBI ---------------------------------------------------------------------------------
 
     @Test public void palmdocLiterals() throws Exception {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] out = new byte[256];
         // "ab" literal, 0xC0^0x80 = space+'@', a back-reference (dist 2, len 3) and a 2-byte raw run.
         byte[] in = {'a', 'b', (byte) 0xc0, (byte) 0x80, 0x10, 2, (byte) 0x90, (byte) 0xff};
-        java.lang.reflect.Method m = MobiBook.class.getDeclaredMethod("palmdoc", byte[].class, int.class, java.io.ByteArrayOutputStream.class);
+        java.lang.reflect.Method m = MobiBook.class.getDeclaredMethod("palmdoc", byte[].class, int.class, byte[].class, int.class);
         m.setAccessible(true);
-        m.invoke(null, in, in.length, out);
-        assertEquals("ab @ @ ", out.toString("ISO-8859-1").substring(0, 7));
+        int end = (Integer) m.invoke(null, in, in.length, out, 0);
+        assertEquals("ab @ @ ", new String(out, 0, end, StandardCharsets.ISO_8859_1).substring(0, 7));
     }
 
     /** A minimal MOBI 6 file: uncompressed text record, one JPEG record, EXTH title / author / cover. */

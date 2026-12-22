@@ -147,13 +147,78 @@ public abstract class FlowBook implements Closeable {
         return Text.decode(b);
     }
 
-    private static final Pattern DROP = Pattern.compile("(?is)<(head|script|style)\\b.*?</\\1\\s*>|<!--.*?-->");
-    private static final Pattern TAG = Pattern.compile("<[^>]*>");
+    private static final String CLOSE_HEAD = "</head", CLOSE_SCRIPT = "</script", CLOSE_STYLE = "</style";
 
+    /** Linear-time visible text extraction without regex backtracking on malformed HTML. */
     public static String htmlToText(String html) {
-        String s = DROP.matcher(html).replaceAll(" ");
-        s = TAG.matcher(s).replaceAll("");
-        return decodeEntities(s);
+        StringBuilder out = new StringBuilder(html.length() + 16);
+        int i = 0, n = html.length();
+        while (i < n) {
+            int lt = html.indexOf('<', i);
+            if (lt < 0) { out.append(html, i, n); break; }
+            if (lt > i) out.append(html, i, lt);
+            if (html.startsWith("<!--", lt)) {
+                int end = html.indexOf("-->", lt + 4);
+                out.append(' ');
+                if (end < 0) break;
+                i = end + 3;
+                continue;
+            }
+            String close = null;
+            if (tagWordAt(html, lt + 1, "head")) close = CLOSE_HEAD;
+            else if (tagWordAt(html, lt + 1, "script")) close = CLOSE_SCRIPT;
+            else if (tagWordAt(html, lt + 1, "style")) close = CLOSE_STYLE;
+            if (close != null) {
+                int after = closingTagEnd(html, close, lt + 1);
+                out.append(' ');
+                if (after < 0) break;
+                i = after;
+            } else {
+                int gt = html.indexOf('>', lt + 1);
+                if (gt < 0) { out.append(html, lt, n); break; }
+                i = gt + 1;
+            }
+        }
+        return decodeEntities(out.toString());
+    }
+
+    private static boolean tagWordAt(String s, int pos, String word) {
+        int end = pos + word.length();
+        if (end > s.length() || !s.regionMatches(true, pos, word, 0, word.length())) return false;
+        return end == s.length() || (!Character.isLetterOrDigit(s.charAt(end)) && s.charAt(end) != '_');
+    }
+
+    private static int closingTagEnd(String s, String closePrefix, int from) {
+        int n = s.length(), p = from;
+        while (p < n) {
+            int c = indexOfIgnoreCase(s, closePrefix, p);
+            if (c < 0) return -1;
+            int q = c + closePrefix.length();
+            while (q < n && (s.charAt(q) == ' ' || (s.charAt(q) >= '\t' && s.charAt(q) <= '\r'))) q++;
+            if (q < n && s.charAt(q) == '>') return q + 1;
+            p = c + 1;
+        }
+        return -1;
+    }
+
+    static int indexOfIgnoreCase(String s, String needle, int from) {
+        int n = s.length(), m = needle.length(), last = n - m;
+        if (m == 0) return Math.min(Math.max(0, from), n);
+        if (last < 0) return -1;
+        int pos = Math.max(0, from);
+        if (pos > last) return -1;
+        char first = needle.charAt(0);
+        if (Character.isLetterOrDigit(first)) {
+            for (int i = pos; i <= last; i++) if (s.regionMatches(true, i, needle, 0, m)) return i;
+            return -1;
+        }
+        while (pos <= last) {
+            int idx = s.indexOf(first, pos);
+            if (idx < 0 || idx > last) return -1;
+            if (s.regionMatches(true, idx, needle, 0, m)) return idx;
+            pos = idx + 1;
+        }
+        return -1;
     }
 
     public static String decodeEntities(String s) {
