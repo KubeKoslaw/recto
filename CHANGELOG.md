@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 — 2026-12-23
 
 - Added compressed CBR support (RAR 4 and RAR 5; non-solid RAR 4 and non-solid/solid RAR 5) and CB7/7z support (LZMA/LZMA2, solid and non-solid) through bundled C decoders (libarchive and LZMA SDK). Stored CBR entries still stream directly in Java.
 - Added `.cb7` and `.7z` format detection, file-picker support, VIEW intent MIME types, and next-volume matching. Encrypted archives, split/multi-volume archives, solid RAR4, and encrypted 7z files get clear rejection messages.
